@@ -89,6 +89,7 @@ def explain_http_error(status: int, body: str) -> str:
     hints = {
         400: "check the API key and model name",
         401: "the API key is not valid",
+        402: "this key's Google project is on prepaid billing with no credit left; use a key from a free-tier project or add credit in AI Studio",
         403: "the API key is not allowed to use this model",
         404: "this model name doesn't exist for your key; run check_gemini.py to list the ones you can use",
         429: "the free quota is used up for now; wait a minute or try again tomorrow",
