@@ -159,7 +159,7 @@ function render(data, mode = "replace") {
   $("startView").hidden = true;
   $("chatView").hidden = false;
   $("siteNote").hidden = true;
-  $("fakeChip").hidden = !data.fake_tutor;
+  renderTutorChip(data);
   $("chatTitle").textContent = s.concept_title;
   setAddress(s.id, mode);
   renderTrack(s);
@@ -174,6 +174,17 @@ function render(data, mode = "replace") {
   }
   $("input").placeholder = s.stage === "assess" || s.stage === "check" ? "Type your answer..." : "Reply or ask a question...";
   scrollDown();
+}
+
+// Which tutor answers: the fake one (pre-written replies) or a real AI model.
+function renderTutorChip(data) {
+  const chip = $("fakeChip");
+  chip.hidden = false;
+  chip.classList.toggle("ai", !data.fake_tutor);
+  chip.textContent = data.fake_tutor ? "Fake tutor" : (data.tutor_label || "AI tutor");
+  chip.title = data.fake_tutor
+    ? "Prototype: replies are pre-written test content, not a real AI model."
+    : "Replies come from a real AI model. If it can't be reached, a pre-written reply is used and marked as such.";
 }
 
 // Four phases: diagnostic questions, explanation, check questions, done.

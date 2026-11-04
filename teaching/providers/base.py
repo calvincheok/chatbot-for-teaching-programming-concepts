@@ -16,6 +16,7 @@ class ProviderError(RuntimeError):
 
 class LLMProvider(ABC):
     name = "base"
+    label = "AI tutor"      # shown on the page next to the title
     is_fake = False
 
     @abstractmethod

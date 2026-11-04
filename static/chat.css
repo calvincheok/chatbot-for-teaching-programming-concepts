@@ -43,7 +43,9 @@ button:disabled { opacity: 0.5; cursor: progress; }
 .fake-chip {
   font-size: 0.8rem; font-weight: 500; color: #7a5a00; background: #fbf1cf;
   padding: 0.2rem 0.65rem; border-radius: 999px;
+  max-width: 55vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.fake-chip.ai { color: var(--green-deep); background: var(--green-wash); }
 
 /* ---------- start view ---------- */
 .start { max-width: 680px; margin: 0 auto; padding: 3rem 1.25rem 4rem; }

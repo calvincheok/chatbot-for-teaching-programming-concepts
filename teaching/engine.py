@@ -140,7 +140,7 @@ class TeachingEngine:
             with self._db() as conn:
                 conn.execute(
                     "INSERT INTO llm_calls (session_id, provider, task, ok, error, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (session_id, self.provider.name, task, ok, error, int((time.monotonic() - started) * 1000), storage.now()),
+                    (session_id, getattr(self.provider, "last_used", self.provider.name), task, ok, error, int((time.monotonic() - started) * 1000), storage.now()),
                 )
 
     def _checked(self, fn):
@@ -328,6 +328,7 @@ class TeachingEngine:
             },
             "messages": messages,
             "fake_tutor": self.provider.is_fake,
+            "tutor_label": getattr(self.provider, "label", self.provider.name),
         }
 
     def sessions(self, learner_id: str) -> list[dict]:

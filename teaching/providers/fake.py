@@ -44,6 +44,7 @@ def _topic(system_prompt: str) -> dict:
 
 class FakeProvider(LLMProvider):
     name = "fake"
+    label = "Fake tutor"
     is_fake = True
 
     def __init__(self, fail_tasks: set[str] | None = None, broken_json_tasks: set[str] | None = None):

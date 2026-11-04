@@ -1,7 +1,7 @@
 """Chat with the teaching engine in the terminal, before the web page exists.
 
 Run:  python try_in_terminal.py [topic]     topic: variables (default), operators, control_flow
-Type your replies. Type 'quit' to stop. Uses the fake tutor, so it costs nothing.
+Type your replies. Type 'quit' to stop. Uses the tutor set in .env (the fake one if there's no .env).
 """
 
 import os
@@ -9,8 +9,9 @@ import re
 import sys
 import tempfile
 
+from app import load_env_file
 from teaching.engine import EngineError, TeachingEngine
-from teaching.providers import FakeProvider
+from teaching.providers import ProviderError, get_provider
 
 
 def show(message: dict) -> None:
@@ -21,7 +22,14 @@ def show(message: dict) -> None:
 
 def main() -> None:
     db = os.path.join(tempfile.gettempdir(), "fyp_terminal_try.db")
-    engine = TeachingEngine(db, FakeProvider())
+    load_env_file()
+    try:
+        provider = get_provider()
+    except ProviderError as exc:
+        print(exc)
+        return
+    print(f"Tutor: {getattr(provider, 'label', provider.name)}")
+    engine = TeachingEngine(db, provider)
     learner = "terminal-learner".ljust(32, "x")
     topic = sys.argv[1] if len(sys.argv) > 1 else "variables"
     try:

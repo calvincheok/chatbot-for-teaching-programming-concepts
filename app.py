@@ -12,6 +12,7 @@ click or a network retry), the first result is returned instead of calling
 the AI again.
 
 Run:  python app.py   (http://127.0.0.1:5050)
+Settings such as LLM_PROVIDER and GEMINI_API_KEY are read from a .env file.
 """
 
 from __future__ import annotations
@@ -31,6 +32,23 @@ from teaching.providers import get_provider
 
 COOKIE = "fyp_learner"
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def load_env_file(path: str = os.path.join(HERE, ".env")) -> None:
+    """Read KEY=value lines from .env into the environment (settings such as the API key).
+
+    The .env file stays on this computer: .gitignore keeps it out of GitHub.
+    Values already set in the environment win.
+    """
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
 def create_app(db_path: str | None = None, provider=None) -> Flask:
@@ -129,4 +147,5 @@ def create_app(db_path: str | None = None, provider=None) -> Flask:
 
 
 if __name__ == "__main__":
+    load_env_file()
     create_app().run(host="127.0.0.1", port=int(os.environ.get("PORT", 5050)))

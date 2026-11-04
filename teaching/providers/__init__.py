@@ -1,20 +1,28 @@
-"""Chooses the LLM provider. Only the fake provider exists for now.
+"""Chooses the LLM provider, using the LLM_PROVIDER setting.
 
-A real LLM API provider will be added later as another class with the same
-``generate`` method, selected here by the LLM_PROVIDER setting.
+    LLM_PROVIDER=fake     pre-written replies only (default; no key needed)
+    LLM_PROVIDER=gemini   Google Gemini, with the fake tutor as a labelled
+                          backup if Gemini can't be reached
+
+Any other provider can be added as another class with the same ``generate``
+method; the teaching engine does not change.
 """
 
 import os
 
 from .base import LLMProvider, ProviderError
 from .fake import FakeProvider
+from .fallback import FallbackProvider
+from .gemini import GeminiProvider
 
 
 def get_provider() -> LLMProvider:
-    choice = os.environ.get("LLM_PROVIDER", "fake").lower()
-    if choice != "fake":
-        raise ProviderError(f"Provider {choice!r} is not available yet. Only the fake provider exists in this prototype.")
-    return FakeProvider()
+    choice = os.environ.get("LLM_PROVIDER", "fake").strip().lower()
+    if choice == "fake":
+        return FakeProvider()
+    if choice == "gemini":
+        return FallbackProvider(GeminiProvider(), FakeProvider())
+    raise ProviderError(f"Unknown LLM_PROVIDER {choice!r}. Use 'fake' or 'gemini'.")
 
 
-__all__ = ["LLMProvider", "ProviderError", "FakeProvider", "get_provider"]
+__all__ = ["LLMProvider", "ProviderError", "FakeProvider", "FallbackProvider", "GeminiProvider", "get_provider"]
