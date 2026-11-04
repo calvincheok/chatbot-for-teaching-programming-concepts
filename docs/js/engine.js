@@ -4,17 +4,20 @@
    from content.js, generated from the Python code.
 
    The app, not the model, controls the order of teaching:
-     assess    ask diagnostic questions one at a time (3)
+     assess    ask diagnostic questions one at a time (3). Questions 2 and 3
+               depend on the answer to question 1: everyday questions for
+               someone who has never coded, code questions for someone who has.
                -> the model classifies the learner's level from the answers
-     discuss   explain at that level, then read each learner reply:
-                 understood -> confirm, then move on to check
-                 confused   -> explain again with a different approach
-                 question   -> answer it, stay here
-                 unclear    -> ask what they mean, stay here
-     check     short check questions, one at a time. A wrong answer gets a
-               targeted re-explanation and another question. Beginners need
-               2 correct answers, some experience needs 1. After 4 questions
-               the lesson ends anyway, marked as worth reviewing.
+     teach     teach the lesson in parts (3 per topic), at that level. Each part
+               ends with a small question. One model call per learner message:
+                 answered -> feedback, then the next part (after the last: check)
+                 confused -> this part again, explained a different way
+                 question -> answer it, then the small question again
+                 unclear  -> invite them to try the small question
+     check     check questions about what was taught, one at a time. A wrong
+               answer gets a targeted re-explanation and another question.
+               Beginners need 2 correct answers, some experience needs 1.
+               After 4 questions the lesson ends anyway, marked for review.
      complete  the lesson is finished; they can still ask questions
 
    Each turn builds a structured system prompt (prompts.js) and sends it with
@@ -124,7 +127,7 @@ PyTutor.createEngine = function (provider, storage) {
     const ts = now();
     const s = draft({
       id: newId(), concept: conceptId, stage: "assess", level: null, level_reason: null, gaps: [],
-      questions_asked: 1, reexplains: 0, checks_asked: 0, checks_correct: 0,
+      questions_asked: 1, reexplains: 0, part: 0, checks_asked: 0, checks_correct: 0,
       created_at: ts, updated_at: ts, messages: [], events: [], llm_calls: [],
     });
     const welcome = E.WELCOME.replace("{title}", concept.title);
@@ -148,7 +151,8 @@ PyTutor.createEngine = function (provider, storage) {
     try {
       if (s.stage === "assess") await assessTurn(s, concept, history, text);
       else if (s.stage === "check") await checkTurn(s, concept, history, text);
-      else await discussTurn(s, concept, history, text);
+      else if (s.stage === "complete") await questionTurn(s, concept, history, text);
+      else await teachTurn(s, concept, history, text);   // "teach", or "discuss" in sessions saved before parts existed
     } catch (err) {
       logFailure(s);
       throw err;
@@ -170,56 +174,70 @@ PyTutor.createEngine = function (provider, storage) {
       s.questions_asked = asked + 1;
       return;
     }
-    // All diagnostic questions answered: classify, then explain at that level.
+    // All diagnostic questions answered: classify, then teach part 1 at that level.
     const rawLevel = await ask(s, "classify_level", concept, history, {});
     const result = checked(() => parseJsonReply(rawLevel, { level: Object.keys(prompts.LEVELS), reason: "string" }));
     const gaps = Array.isArray(result.gaps) ? result.gaps.filter((g) => typeof g === "string").slice(0, 5) : [];
     const level = result.level;
-    const rawExplain = await ask(s, "explain", concept, history, {
+    const rawLesson = await ask(s, "teach_part", concept, history, {
       level_description: prompts.LEVELS[level], strategy: prompts.STRATEGIES[level], gaps: gaps.join(", ") || "nothing specific",
+      parts_total: concept.parts.length, parts_list: prompts.partsList(concept), part_topic: concept.parts[0],
     });
-    const explanation = checked(() => checkText(rawExplain));
+    const lesson = checked(() => checkText(rawLesson));
     add(s, "learner", text);
-    add(s, "app", `Thanks! I'll explain this for ${prompts.LEVELS[level]}.`, "level_chosen");
-    add(s, "tutor", explanation, "explain");
-    Object.assign(s, { stage: "discuss", level, level_reason: result.reason, gaps });
+    add(s, "app", `Thanks! I'll teach this for ${prompts.LEVELS[level]}, in ${concept.parts.length} short parts.`, "level_chosen");
+    add(s, "tutor", lesson, "teach_part");
+    Object.assign(s, { stage: "teach", part: 1, level, level_reason: result.reason, gaps });
     event(s, "level_chosen", { level, reason: result.reason, gaps });
   }
 
-  // ---- discuss: respond, re-explain when confused ------------------------
-  async function discussTurn(s, concept, history, text) {
+  // ---- teach: the lesson in parts, one model call per learner message ------
+  async function teachTurn(s, concept, history, text) {
     const level = s.level;
-    const raw = await ask(s, "respond", concept, history, { level_description: prompts.LEVELS[level] });
-    const result = checked(() => parseJsonReply(raw, { intent: ["understood", "confused", "question", "unclear"], reply: "string" }));
+    const total = concept.parts.length;
+    const part = Math.min(s.part || total, total);   // older "discuss" sessions continue at the last part
+    const isLast = part >= total;
+    const raw = await ask(s, "teach_turn", concept, history, {
+      part, parts_total: total, part_topic: concept.parts[part - 1],
+      next_part: isLast ? "none: this was the last part" : `part ${part + 1}: ${concept.parts[part]}`,
+      level_description: prompts.LEVELS[level], strategy: prompts.STRATEGIES[level], attempt: s.reexplains + 1,
+    });
+    const result = checked(() => parseJsonReply(raw, { intent: ["answered", "confused", "question", "unclear"], reply: "string" }));
     const reply = checked(() => checkText(result.reply));
-    const followUp = history.concat([{ role: "assistant", content: reply }]);
-    let reexplanation = null;
     let checkQuestion = null;
-    if (result.intent === "confused") {
-      const rawAgain = await ask(s, "reexplain", concept, followUp, {
-        level_description: prompts.LEVELS[level], strategy: prompts.STRATEGIES[level], attempt: s.reexplains + 1,
-      });
-      reexplanation = checked(() => checkText(rawAgain));
-    } else if (result.intent === "understood" && s.stage === "discuss") {
-      const rawCheck = await ask(s, "check_question", concept, followUp, {
-        level_description: prompts.LEVELS[level], number: s.checks_asked + 1,
-      });
-      checkQuestion = checked(() => checkText(rawCheck));
+    if (result.intent === "answered" && isLast) {
+      checkQuestion = await askCheck(s, concept, level, 1, history.concat([{ role: "assistant", content: reply }]));
     }
     add(s, "learner", text);
-    add(s, "tutor", reply, `respond:${result.intent}`);
-    if (reexplanation) {
-      add(s, "tutor", reexplanation, "reexplain");
+    add(s, "tutor", reply, `teach:${result.intent}`);
+    if (result.intent === "confused") {
       s.reexplains += 1;
-      event(s, "reexplained", { attempt: s.reexplains });
-    }
-    if (checkQuestion) {
+      event(s, "reexplained", { part, attempt: s.reexplains });
+    } else if (result.intent === "answered" && !isLast) {
+      s.part = part + 1;
+      event(s, "part_done", { part });
+    } else if (checkQuestion) {
       add(s, "app", "Quick check before we finish.", "check_start");
       add(s, "tutor", checkQuestion, "check_question");
-      s.stage = "check";
-      s.checks_asked += 1;
-      event(s, "understood", { reexplains: s.reexplains });
+      Object.assign(s, { stage: "check", part: total, checks_asked: 1 });
+      event(s, "part_done", { part });
     }
+  }
+
+  async function askCheck(s, concept, level, number, history) {
+    const raw = await ask(s, "check_question", concept, history, {
+      level_description: prompts.LEVELS[level], number,
+      parts_list: prompts.partsList(concept), check_difficulty: prompts.CHECK_DIFFICULTY[level],
+    });
+    return checked(() => checkText(raw));
+  }
+
+  // ---- complete: questions are still welcome ------------------------------
+  async function questionTurn(s, concept, history, text) {
+    const raw = await ask(s, "answer_question", concept, history, { level_description: prompts.LEVELS[s.level] });
+    const reply = checked(() => checkText(raw));
+    add(s, "learner", text);
+    add(s, "tutor", reply, "answer_question");
   }
 
   // ---- check: short questions to confirm understanding --------------------
@@ -234,10 +252,7 @@ PyTutor.createEngine = function (provider, storage) {
     const finished = passed || number >= E.MAX_CHECKS;
     let nextQuestion = null;
     if (!finished) {
-      const rawNext = await ask(s, "check_question", concept, history.concat([{ role: "assistant", content: feedback }]), {
-        level_description: prompts.LEVELS[level], number: number + 1,
-      });
-      nextQuestion = checked(() => checkText(rawNext));
+      nextQuestion = await askCheck(s, concept, level, number + 1, history.concat([{ role: "assistant", content: feedback }]));
     }
     add(s, "learner", text);
     add(s, "tutor", feedback, result.correct ? "check_correct" : "check_wrong");
@@ -260,12 +275,15 @@ PyTutor.createEngine = function (provider, storage) {
       session: {
         id: s.id, concept: s.concept, concept_title: CONCEPTS[s.concept].title, stage: s.stage, level: s.level,
         level_reason: s.level_reason, gaps: s.gaps, questions_asked: s.questions_asked, questions_total: E.DIAGNOSTIC_QUESTIONS,
-        reexplains: s.reexplains, checks_asked: s.checks_asked || 0, checks_correct: s.checks_correct || 0,
+        reexplains: s.reexplains,
+        part: s.part || (s.level ? CONCEPTS[s.concept].parts.length : 0), parts_total: CONCEPTS[s.concept].parts.length,
+        checks_asked: s.checks_asked || 0, checks_correct: s.checks_correct || 0,
         checks_needed: s.level ? E.CHECKS_NEEDED[s.level] : null, checks_max: E.MAX_CHECKS,
         created_at: s.created_at, updated_at: s.updated_at,
       },
       messages: s.messages.map((m) => ({ ...m })),
       fake_tutor: !!provider.isFake,
+      tutor_label: provider.label || provider.name,
     };
   }
 

@@ -35,16 +35,29 @@ async function session(topic = "variables") {
   b.first = first;
   return b;
 }
-async function beginner() {
-  const b = await session();
+async function beginner(topic = "variables") {
+  const b = await session(topic);
   await b.say("No, never");
   await b.say("I don't know");
   b.last = await b.say("not sure");
   return b;
 }
-const lastMsg = (state) => state.messages[state.messages.length - 1];
+async function experienced() {
+  const b = await session();
+  await b.say("Yes, I did a Java course");
+  await b.say("25");
+  b.last = await b.say('3.5 is a float, "7" is a string and True is a bool');
+  return b;
+}
+async function finishParts(b, answers = ["7", "float", "5"]) {
+  let s;
+  for (const a of answers) s = await b.say(a);
+  return s;
+}
+const lastMsg = (state, back = 1) => state.messages[state.messages.length - back];
 
 const tests = {
+  // ---- assessing ----
   async "starts with welcome and first diagnostic question"() {
     const { first } = await session();
     assert.equal(first.messages.map((m) => m.task).join(","), "welcome,diagnostic_question");
@@ -57,102 +70,158 @@ const tests = {
     s = await b.say("a box?");
     assert.equal(s.session.questions_asked, 3);
     assert.equal(s.session.stage, "assess");
-    assert.ok(!s.messages.some((m) => m.task === "explain"));
+    assert.ok(!s.messages.some((m) => m.task === "teach_part"));
   },
-  async "beginner gets analogy explanation"() {
-    const { last } = await beginner();
-    assert.equal(last.session.level, "beginner");
-    assert.equal(last.session.stage, "discuss");
-    assert.match(lastMsg(last).content, /labelled box/);
-  },
-  async "experienced learner gets technical explanation"() {
+  async "new learner gets everyday diagnostic questions"() {
     const b = await session();
-    await b.say("Yes, I did a Java course");
-    await b.say("A name that stores a value");
-    const s = await b.say("3.5 is a float and hello is a string");
-    assert.equal(s.session.level, "some_experience");
-    assert.match(lastMsg(s).content, /binds a name to a value/);
+    const s = await b.say("No, never coded");
+    assert.match(lastMsg(s).content, /game remembers your score/);
+    assert.doesNotMatch(lastMsg(s).content, /```/);
   },
-  async "confused learner gets a different explanation"() {
+  async "experienced learner gets code diagnostic questions"() {
+    const b = await session();
+    let s = await b.say("Yes, some Python at school");
+    assert.match(lastMsg(s).content, /```python/);
+    s = await b.say("25");
+    assert.match(lastMsg(s).content, /`3\.5`/);
+  },
+  async "level decision is recorded"() {
+    const { last } = await beginner();
+    assert.ok(last.session.level_reason);
+    assert.ok(last.session.gaps.includes("what a variable is"));
+  },
+  // ---- teaching in parts ----
+  async "beginner starts part one with an analogy"() {
+    const { last } = await beginner();
+    const s = last.session;
+    assert.equal([s.level, s.stage, s.part, s.parts_total].join(","), "beginner,teach,1,3");
+    assert.equal(lastMsg(last).task, "teach_part");
+    assert.match(lastMsg(last).content, /labelled box/);
+    assert.match(lastMsg(last).content, /Your turn/);
+  },
+  async "experienced learner gets technical teaching"() {
+    const { last } = await experienced();
+    assert.equal(last.session.level, "some_experience");
+    assert.match(lastMsg(last).content, /binds a name to a value/);
+  },
+  async "answering gives feedback then the next part"() {
+    const b = await beginner();
+    const s = await b.say("7");
+    assert.equal(lastMsg(s).task, "teach:answered");
+    assert.ok(lastMsg(s).content.startsWith("Exactly, `7`"));
+    assert.match(lastMsg(s).content, /Part 2/);
+    assert.equal(s.session.part, 2);
+  },
+  async "wrong or don't-know answer is explained and lesson continues"() {
+    const b = await beginner();
+    const s = await b.say("I don't know");
+    assert.ok(lastMsg(s).content.startsWith("It prints `7`"));
+    assert.equal(s.session.part, 2);
+  },
+  async "confused learner gets this part again differently"() {
     const b = await beginner();
     const s = await b.say("I don't understand");
-    assert.equal(lastMsg(s).task, "reexplain");
+    assert.equal(lastMsg(s).task, "teach:confused");
     assert.notEqual(lastMsg(s).content, lastMsg(b.last).content);
-    assert.equal(s.session.reexplains, 1);
+    assert.match(lastMsg(s).content, /Another way/);
+    assert.equal(`${s.session.part},${s.session.reexplains}`, "1,1");
   },
   async "confusion phrasings are recognised"() {
     for (const text of ["I don't really get it", "it doesn't make sense", "I'm confused", "不懂"]) {
       const b = await beginner();
-      assert.equal(lastMsg(await b.say(text)).task, "reexplain", text);
+      assert.equal(lastMsg(await b.say(text)).task, "teach:confused", text);
     }
   },
-  async "question is answered without changing stage"() {
+  async "question is answered and small question repeated"() {
     const b = await beginner();
     const s = await b.say("What is a float?");
-    assert.equal(lastMsg(s).task, "respond:question");
+    assert.equal(lastMsg(s).task, "teach:question");
     assert.match(lastMsg(s).content, /decimal point/);
-    assert.equal(s.session.stage, "discuss");
+    assert.match(lastMsg(s).content, /coins = 7/);
+    assert.equal(s.session.part, 1);
   },
-  async "unclear reply asks for clarification"() {
+  async "just agreeing asks them to try the question"() {
     const b = await beginner();
-    assert.equal(lastMsg(await b.say("hmm the box thing")).task, "respond:unclear");
+    const s = await b.say("ok");
+    assert.equal(lastMsg(s).task, "teach:unclear");
+    assert.equal(s.session.part, 1);
   },
-  async "understood leads to a check question"() {
+  async "after the last part comes a summary and a check question"() {
     const b = await beginner();
-    const s = await b.say("Yes, that makes sense");
-    assert.equal(s.session.stage, "check");
+    const s = await finishParts(b);
+    assert.match(lastMsg(s, 3).content, /whole lesson/);
+    assert.equal(lastMsg(s, 2).task, "check_start");
     assert.equal(lastMsg(s).task, "check_question");
-    assert.equal(s.session.checks_asked, 1);
+    assert.equal(`${s.session.stage},${s.session.checks_asked}`, "check,1");
   },
+  async "older discuss sessions continue at the last part"() {
+    const b = await beginner();
+    const saved = JSON.parse(b.store.get("pytutor.sessions.v1"));
+    Object.assign(saved[b.sid], { stage: "discuss" });
+    delete saved[b.sid].part;
+    delete saved[b.sid].checks_asked;
+    delete saved[b.sid].checks_correct;
+    b.store.set("pytutor.sessions.v1", JSON.stringify(saved));
+    const s = await b.say("5");
+    assert.equal(s.session.stage, "check");
+  },
+  // ---- checking ----
   async "beginner needs two correct checks"() {
     const b = await beginner();
-    await b.say("Yes, that makes sense");
+    await finishParts(b);
     let s = await b.say("it's a string");
     assert.equal(s.session.stage, "check");
     assert.equal(s.messages.slice(-2).map((m) => m.task).join(","), "check_correct,check_question");
     s = await b.say("8");
     assert.equal(s.session.stage, "complete");
     assert.equal(lastMsg(s).content, b.P.ENGINE.COMPLETE_PASSED);
-    s = await b.say("What is a bool?");
-    assert.equal(lastMsg(s).task, "respond:question");
   },
   async "experienced learner needs one correct check"() {
-    const b = await session();
-    await b.say("Yes, I did a Java course");
-    await b.say("A name that stores a value");
-    await b.say("3.5 is a float and hello is a string");
-    await b.say("ok got it");
+    const b = await experienced();
+    await finishParts(b, ["5", "int", "44"]);
     const s = await b.say("str");
     assert.equal(s.session.checks_needed, 1);
     assert.equal(s.session.stage, "complete");
   },
   async "wrong check answer is explained then asked again"() {
     const b = await beginner();
-    await b.say("Yes, that makes sense");
+    await finishParts(b);
     const s = await b.say("an int");
     assert.equal(s.session.stage, "check");
-    assert.equal(s.messages[s.messages.length - 2].task, "check_wrong");
-    assert.match(s.messages[s.messages.length - 2].content, /quotes/);
+    assert.equal(lastMsg(s, 2).task, "check_wrong");
+    assert.match(lastMsg(s, 2).content, /quotes/);
     assert.equal(lastMsg(s).task, "check_question");
   },
   async "lesson ends after max checks, marked for review"() {
     const b = await beginner();
-    await b.say("Yes, that makes sense");
+    await finishParts(b);
     let s;
     for (let i = 0; i < b.P.ENGINE.MAX_CHECKS; i++) s = await b.say("I don't know");
     assert.equal(s.session.stage, "complete");
     assert.equal(lastMsg(s).content, b.P.ENGINE.COMPLETE_REVIEW);
   },
+  async "questions are still answered after the lesson"() {
+    const b = await beginner();
+    await finishParts(b);
+    await b.say("str");
+    await b.say("8");
+    const s = await b.say("What is a bool?");
+    assert.equal(lastMsg(s).task, "answer_question");
+    assert.match(lastMsg(s).content, /True/);
+  },
+  async "number answers are matched exactly"() {
+    const b = await beginner("operators");
+    await finishParts(b, ["1", "False", "True"]);
+    const s = await b.say("3.33");
+    assert.equal(lastMsg(s, 2).task, "check_wrong");
+  },
+  // ---- the other topics ----
   async "operators topic full lesson"() {
-    const b = await session("operators");
-    await b.say("never coded");
-    await b.say("no idea");
-    let s = await b.say("not sure");
-    assert.equal(s.session.level, "beginner");
-    assert.match(lastMsg(s).content, /calculator/);
-    s = await b.say("What is the difference between = and ==?");
+    const b = await beginner("operators");
+    assert.match(lastMsg(b.last).content, /calculator/);
+    let s = await b.say("What is the difference between = and ==?");
     assert.match(lastMsg(s).content, /compares/);
-    await b.say("ok, makes sense");
+    await finishParts(b, ["1", "False", "True"]);
     await b.say("3");
     s = await b.say("2");
     assert.equal(s.session.stage, "complete");
@@ -160,31 +229,15 @@ const tests = {
   async "control flow topic full lesson"() {
     const b = await session("control_flow");
     await b.say("Yes, Python at school");
-    await b.say("It checks a condition and decides what to run");
-    let s = await b.say("3 times");
+    await b.say("Pass");
+    let s = await b.say("4 times: 1, 2, 3, 4");
     assert.equal(s.session.level, "some_experience");
     assert.match(lastMsg(s).content, /indentation/);
-    await b.say("got it");
+    await finishParts(b, ["pass", "1, 5, 9", "3"]);
     s = await b.say("big");
-    assert.equal(s.messages[s.messages.length - 2].task, "check_wrong");
+    assert.equal(lastMsg(s, 2).task, "check_wrong");
     s = await b.say("4 times");
     assert.equal(s.session.stage, "complete");
-  },
-  async "number answers are matched exactly"() {
-    const b = await session("operators");
-    for (const text of ["no", "no", "no", "yes ok"]) await b.say(text);
-    const s = await b.say("3.33");
-    assert.equal(s.messages[s.messages.length - 2].task, "check_wrong");
-  },
-  async "sessions saved before checks existed still work"() {
-    const b = await beginner();
-    const saved = JSON.parse(b.store.get("pytutor.sessions.v1"));
-    delete saved[b.sid].checks_asked;
-    delete saved[b.sid].checks_correct;
-    b.store.set("pytutor.sessions.v1", JSON.stringify(saved));
-    const s = await b.say("Yes, that makes sense");
-    assert.equal(s.session.stage, "check");
-    assert.equal(s.session.checks_asked, 1);
   },
   async "disabled topic refused"() {
     const b = browser();
@@ -233,28 +286,26 @@ const tests = {
   },
   async "every task prompt includes the tutor rules"() {
     const { P } = browser();
-    const fields = { number: 1, total: 3, focus: "x", level_description: "y", strategy: "z", gaps: "g", attempt: 1 };
-    assert.ok(P.prompts.TASKS.check_question && P.prompts.TASKS.grade_check);
+    const fields = { number: 1, total: 3, focus: "x", level_description: "y", strategy: "z", gaps: "g", attempt: 1,
+      part: 1, parts_total: 3, part_topic: "p", parts_list: "l", next_part: "n", check_difficulty: "c" };
+    for (const task of ["teach_part", "teach_turn", "check_question", "grade_check", "answer_question"]) assert.ok(P.prompts.TASKS[task], task);
     for (const task of Object.keys(P.prompts.TASKS)) {
       const text = P.prompts.systemPrompt(task, P.CONCEPTS.variables, fields);
       assert.match(text, /Act as a teacher/);
+      assert.match(text, /Never greet them/);
       assert.match(text, /Variables and Data Types/);
-      assert.doesNotMatch(text, /\{(number|total|focus|level_description|strategy|gaps|attempt)\}/);
+      assert.doesNotMatch(text, /\{(number|total|focus|level_description|strategy|gaps|attempt|part|parts_total|part_topic|parts_list|next_part|check_difficulty)\}/);
     }
-  },
-  async "explain prompt uses level strategy"() {
-    const { P } = browser();
-    const text = P.prompts.systemPrompt("explain", P.CONCEPTS.variables, {
-      level_description: P.prompts.LEVELS.beginner, strategy: P.prompts.STRATEGIES.beginner, gaps: "what a variable is",
-    });
-    assert.match(text, /everyday analogy/);
-    assert.match(text, /what a variable is/);
   },
   async "browser prompts match the Python prompts exactly"() {
     const { P } = browser();
     const expected = JSON.parse(fs.readFileSync(path.join(__dirname, "prompt_samples.json"), "utf8"));
     for (const sample of expected) {
-      assert.equal(P.prompts.systemPrompt(sample.task, P.CONCEPTS[sample.concept], sample.fields), sample.prompt, sample.task);
+      const concept = P.CONCEPTS[sample.concept];
+      const actual = sample.focus ? P.prompts.diagnosticFocus(concept, sample.focus)
+        : sample.parts_list ? P.prompts.partsList(concept)
+        : P.prompts.systemPrompt(sample.task, concept, sample.fields);
+      assert.equal(actual, sample.prompt, sample.task || `focus ${sample.focus}` || "parts list");
     }
   },
   async "JSON parser"() {

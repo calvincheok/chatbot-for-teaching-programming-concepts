@@ -12,11 +12,12 @@ instead of a general question-answering assistant.
 Tasks:
   diagnostic_question  ask one question to find out what the learner knows
   classify_level       decide the learner's level from their answers (JSON)
-  explain              teach the concept at the chosen level and style
-  respond              reply to the learner after an explanation (JSON)
-  reexplain            explain again with a clearly different approach
-  check_question       ask one short question to check they really understood
+  teach_part           teach the first part of the lesson, ending with a small question
+  teach_turn           read the learner's reply during the lesson and respond: give
+                       feedback and teach the next part, explain again, or answer (JSON)
+  check_question       ask one question to check they understood what was taught
   grade_check          judge the answer; if wrong, explain that point again (JSON)
+  answer_question      after the lesson, answer the learner's questions
 """
 
 LEVELS = {
@@ -35,10 +36,23 @@ BASE_RULES = """You are a patient Python tutor inside a learning web app for beg
 You are teaching one concept: {concept_title} ({subtopics}).
 Rules:
 - Act as a teacher, not a general assistant. Stay on this concept.
-- Keep each reply short: at most about 150 words.
+- The app has already welcomed the learner. Never greet them or introduce yourself.
+- Keep replies focused. The current task says how long a reply should be.
 - Use Python 3 for every code example, in Markdown code blocks.
 - Never shame the learner. "I don't know" is a useful answer.
-- Do only the current task. Do not move on to other topics or give exercises; the app decides what happens next."""
+- Do only the current task. Do not move on to other topics; the app decides what happens next."""
+
+# How a lesson part is written. Shared by teach_part and teach_turn.
+TEACHING_STYLE = """How to teach a part:
+- Start from a short real-life situation the learner can picture, such as a game score, a shopping
+  cart, a bus timetable or a phone contact list, then show how Python handles it.
+- Give a small code example, and say what it prints.
+- Use a short bold heading and short paragraphs or bullet points, not one long block of text.
+- Be warm and lively, but do not use filler.
+- About 120 to 220 words for the teaching.
+- Unless the task says to end with a summary, end with ONE small question for the learner about
+  this part only, such as predicting what two or
+  three lines of code print, or an everyday question for complete beginners. Do not answer it."""
 
 TASKS = {
     "diagnostic_question": """Current task: find out what the learner already knows, before teaching.
@@ -47,41 +61,52 @@ Ask diagnostic question number {number} of {total}. Ask exactly ONE short questi
 Do not explain or teach yet. Do not say whether earlier answers were right.""",
 
     "classify_level": """Current task: read the learner's answers to the diagnostic questions in the conversation
-and decide their level. Choose "beginner" if they have little or no programming experience or
-could not answer the concept questions. Choose "some_experience" if they show they have coded
-before and understand at least part of the concept.
+and decide their level. Choose "beginner" if they have never programmed, even if they answered the
+everyday questions well, or if they could not answer the concept questions. Choose "some_experience"
+if they have coded before and understand at least part of the concept.
 Reply with JSON only, in exactly this shape:
 {{"level": "beginner" or "some_experience", "reason": "<one short sentence>", "gaps": ["<what they did not know>"]}}""",
 
-    "explain": """Current task: teach the concept to {level_description}.
+    "teach_part": """Current task: start the lesson for {level_description}.
+The lesson has {parts_total} parts:
+{parts_list}
+Teach part 1 only: {part_topic}.
 Teaching strategy: {strategy}
 Things this learner did not know yet: {gaps}
-End by asking the learner whether it makes sense or if they have a question.""",
+""" + TEACHING_STYLE,
 
-    "respond": """Current task: you have just explained the concept. Read the learner's latest message and decide
-what it means:
-- "understood": they say it makes sense or show they understand
-- "confused": they say they do not understand or show a misunderstanding
+    "teach_turn": """Current task: you are teaching part {part} of {parts_total}: {part_topic}.
+Your last message ended with a small question. Read the learner's latest message and decide what it is:
+- "answered": they tried to answer your small question, even with a wrong answer or "I don't know"
+- "confused": they say they don't understand this part
 - "question": they ask a question about the concept
-- "unclear": you cannot tell
-Learner level: {level_description}.
+- "unclear": anything else, including only saying "ok" or "makes sense" without answering
+Learner level: {level_description}. Teaching strategy: {strategy}
+Next part: {next_part}
+
 Reply with JSON only, in exactly this shape:
-{{"intent": "understood" or "confused" or "question" or "unclear", "reply": "<your reply to the learner>"}}
-For "question", answer it in the reply. For "unclear", politely ask what they mean.
-For "understood", briefly confirm the key point (the app will then ask a quick check question).
-For "confused", say you will explain another way (the app will do it).""",
+{{"intent": "answered" or "confused" or "question" or "unclear", "reply": "<your reply to the learner>"}}
 
-    "reexplain": """Current task: the learner is still confused. Explain the concept again for {level_description},
-using a CLEARLY DIFFERENT approach from your earlier explanation (attempt {attempt}).
-Teaching strategy: {strategy}
-Focus on the part they were confused about, based on the conversation.
-End by asking whether it makes sense now.""",
+What the reply contains:
+- "answered": first one or two sentences of feedback on their answer. If it was wrong or "I don't know",
+  kindly give the right answer and why. Then, if there is a next part, teach it and end with a small
+  question about it. If there is no next part, end with a two or three sentence summary of the whole
+  lesson and no question (the app will then check their understanding).
+- "confused": explain this part again with a CLEARLY DIFFERENT approach (attempt {attempt}), simpler
+  than before, and end with a new small question about this part.
+- "question": answer it briefly, then ask your small question again.
+- "unclear": politely invite them to try your small question, and repeat it.
 
-    "check_question": """Current task: the learner says they understand. Check it with ONE short question
-(check question {number}). Test the idea you explained, at the right difficulty for {level_description}.
-It must be answerable in one line, for example predicting the output of two or three lines of code,
-or naming a value's type. Start with a short lead-in such as "Quick check:".
-Do not repeat an earlier check question and do not give the answer.""",
+""" + TEACHING_STYLE,
+
+    "check_question": """Current task: the lesson is finished. Check the learner's understanding with ONE question
+(check question {number}).
+Only test what was taught in this lesson:
+{parts_list}
+Difficulty for {level_description}: {check_difficulty}
+It must be answerable in one line, for example predicting the output of a few lines of code.
+Start with a short lead-in such as "Quick check:". Do not reuse a question from earlier in the
+conversation and do not give the answer.""",
 
     "grade_check": """Current task: you asked the learner a check question (the last tutor message).
 Judge their latest message as the answer. "I don't know" counts as not correct.
@@ -92,15 +117,39 @@ If correct: say so in one or two sentences and why it is right.
 If not correct: never shame them. Give the right answer, then explain the specific point they missed
 again, in a different and simpler way than before (at most about 100 words).
 Do not ask another question; the app decides what happens next.""",
+
+    "answer_question": """Current task: the lesson is finished, and the learner can still ask about this concept.
+Learner level: {level_description}.
+If their latest message is a question about the concept, answer it in at most about 120 words.
+Otherwise reply in one or two sentences, and remind them they can ask a question or go back to the
+topic list.""",
+}
+
+# How hard the check questions are for each level.
+CHECK_DIFFICULTY = {
+    "beginner": "apply one idea directly, exactly as it was taught, with no tricks.",
+    "some_experience": "need one extra step of reasoning, such as combining two ideas from the lesson or spotting a common mistake.",
 }
 
 EXPERIENCE_FOCUS = "Ask about their programming experience in general."
 
 
 def diagnostic_focus(concept: dict, number: int) -> str:
-    """What diagnostic question ``number`` (1-based) should ask about."""
-    focus = [EXPERIENCE_FOCUS] + list(concept.get("focus", []))
-    return focus[(number - 1) % len(focus)]
+    """What diagnostic question ``number`` (1-based) should ask about.
+
+    Questions 2 and 3 depend on the answer to question 1, which the model can
+    see in the conversation, so the instruction holds both versions.
+    """
+    if number <= 1 or not concept.get("focus"):
+        return EXPERIENCE_FOCUS
+    focus = concept["focus"][(number - 2) % len(concept["focus"])]
+    return ("Look at their answer to question 1.\n"
+            f"- If they have never programmed: {focus['new']} Use everyday words and no programming terms.\n"
+            f"- If they have programmed before: {focus['experienced']}")
+
+
+def parts_list(concept: dict) -> str:
+    return "\n".join(f"{i}. {topic}" for i, topic in enumerate(concept["parts"], start=1))
 
 
 def system_prompt(task: str, concept: dict, **fields) -> str:

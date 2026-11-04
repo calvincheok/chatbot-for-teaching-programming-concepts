@@ -125,9 +125,9 @@ class FallbackTests(unittest.TestCase):
 
     def test_marked_json_reply_stays_valid(self):
         provider = FallbackProvider(AlwaysFails(), FakeProvider())
-        system = "one concept: Variables and Data Types (x). some programming experience"
-        data = json.loads(provider.generate("respond", system, [{"role": "user", "content": "ok makes sense"}]))
-        self.assertEqual(data["intent"], "understood")
+        system = "one concept: Variables and Data Types (x). some programming experience. teaching part 1 of 3"
+        data = json.loads(provider.generate("teach_turn", system, [{"role": "user", "content": "5"}]))
+        self.assertEqual(data["intent"], "answered")
         self.assertIn(NOTE, data["reply"])
 
     def test_when_both_fail_the_ai_error_is_shown(self):
@@ -148,7 +148,7 @@ class FallbackTests(unittest.TestCase):
             state = post("/api/sessions", concept="variables")
             self.assertFalse(state["fake_tutor"])
             sid = state["session"]["id"]
-            for text in ["No, never", "I don't know", "not sure", "Yes, that makes sense", "str", "8"]:
+            for text in ["No, never", "I don't know", "not sure", "7", "float", "5", "str", "8"]:
                 state = post(f"/api/sessions/{sid}/messages", text=text)
             self.assertEqual(state["session"]["stage"], "complete")
             tutor = [m["content"] for m in state["messages"] if m["role"] == "tutor" and m["task"] != "welcome"]

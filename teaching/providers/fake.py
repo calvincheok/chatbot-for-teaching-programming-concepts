@@ -16,7 +16,7 @@ import re
 
 from ..concepts import CONCEPTS
 from .base import LLMProvider, ProviderError
-from .fake_content import PATTERNS, TOPICS, UNKNOWN_QUESTION
+from .fake_content import AFTER_LESSON, PATTERNS, TOPICS, UNKNOWN_QUESTION
 
 RX = {name: re.compile(p) for name, p in PATTERNS.items()}
 
@@ -42,6 +42,21 @@ def _topic(system_prompt: str) -> dict:
     raise ProviderError("The fake tutor has no content for this topic.")
 
 
+def _has_coded(answer: str) -> bool:
+    return bool(RX["experience"].search(answer)) and not RX["no_experience"].search(answer)
+
+
+def _faq(topic: dict, text: str) -> str:
+    for keywords, answer in topic["faq"]:
+        if any(k in text for k in keywords):
+            return answer
+    return UNKNOWN_QUESTION
+
+
+def _part_text(part: dict, intro: str = "teach") -> str:
+    return f"{part[intro]}\n\n{part['question']}"
+
+
 class FakeProvider(LLMProvider):
     name = "fake"
     label = "Fake tutor"
@@ -60,44 +75,45 @@ class FakeProvider(LLMProvider):
 
         topic = _topic(system_prompt)
         text = _last(history, "user").lower()
+        answers = [m["content"].lower() for m in history if m["role"] == "user"]
 
         if task == "diagnostic_question":
             number = _number(r"question number (\d+)", system_prompt)
-            return topic["diagnostic"][(number - 1) % len(topic["diagnostic"])]
+            question = topic["diagnostic"][(number - 1) % len(topic["diagnostic"])]
+            if isinstance(question, dict):   # questions 2 and 3 depend on the answer to question 1
+                question = question["experienced" if answers and _has_coded(answers[-(number - 1)]) else "new"]
+            return question
 
         if task == "classify_level":
-            answers = [m["content"].lower() for m in history if m["role"] == "user"][-3:]
-            score, gaps = 0, []
-            if answers and RX["experience"].search(answers[0]) and not RX["no_experience"].search(answers[0]):
-                score += 1
-            for i, rule in enumerate(topic["classify"], start=1):
-                if len(answers) > i and re.search(rule["pattern"], answers[i]):
-                    score += 1
-                else:
-                    gaps.append(rule["gap"])
-            level = "some_experience" if score >= 2 else "beginner"
-            reason = "They showed some experience and understanding." if level == "some_experience" else "They are new to these ideas."
+            answers = answers[-3:]
+            coded = bool(answers) and _has_coded(answers[0])
+            gaps = [rule["gap"] for i, rule in enumerate(topic["classify"], start=1)
+                    if not (len(answers) > i and re.search(rule["pattern"], answers[i]))]
+            level = "some_experience" if coded and len(gaps) < len(topic["classify"]) else "beginner"
+            reason = ("They have coded before and answered the questions well." if level == "some_experience"
+                      else "They are new to programming." if not coded else "They have coded a little but are new to these ideas.")
             return json.dumps({"level": level, "reason": reason, "gaps": gaps})
 
         level = "some_experience" if "some programming experience" in system_prompt else "beginner"
-        explanations = topic["explain"][level]
-        if task == "explain":
-            return explanations[0]
-        if task == "reexplain":
-            attempt = _number(r"attempt (\d+)", system_prompt)
-            return explanations[attempt % len(explanations)]
+        parts = topic["parts"][level]
 
-        if task == "respond":
+        if task == "teach_part":
+            return _part_text(parts[0])
+
+        if task == "teach_turn":
+            number = _number(r"teaching part (\d+) of", system_prompt)
+            part = parts[min(number, len(parts)) - 1]
             if "?" in text:
-                for keywords, answer in topic["faq"]:
-                    if any(k in text for k in keywords):
-                        return json.dumps({"intent": "question", "reply": answer + "\n\nAnything else you'd like to ask?"})
-                return json.dumps({"intent": "question", "reply": UNKNOWN_QUESTION})
-            if RX["confused"].search(text):
-                return json.dumps({"intent": "confused", "reply": "No problem, let me explain it another way."})
-            if RX["understood"].search(text):
-                return json.dumps({"intent": "understood", "reply": topic["summary"]})
-            return json.dumps({"intent": "unclear", "reply": "I'm not sure what you mean. Does the explanation make sense, or is there a part you'd like me to explain again?"})
+                reply, intent = f"{_faq(topic, text)}\n\n{part['question']}", "question"
+            elif RX["confused"].search(text):
+                reply, intent = _part_text(part, "again"), "confused"
+            elif RX["only_agreeing"].search(text):
+                reply, intent = f"Great! Before we move on, have a go at this:\n\n{part['question']}", "unclear"
+            else:
+                feedback = part["right"] if re.search(part["answer"], text) else part["wrong"]
+                follow = _part_text(parts[number]) if number < len(parts) else topic["summary"]
+                reply, intent = f"{feedback}\n\n{follow}", "answered"
+            return json.dumps({"intent": intent, "reply": reply})
 
         if task == "check_question":
             number = _number(r"check question (\d+)", system_prompt)
@@ -110,5 +126,8 @@ class FakeProvider(LLMProvider):
                     correct = bool(re.search(check["answer"], text))
                     return json.dumps({"correct": correct, "reply": check["right" if correct else "wrong"]})
             raise ProviderError("The fake tutor could not find the check question it asked.")
+
+        if task == "answer_question":
+            return _faq(topic, text) if "?" in text else AFTER_LESSON
 
         raise ProviderError(f"The fake provider has no reply for task {task!r}.")

@@ -57,8 +57,9 @@ the page always shows which tutor is answering.
 4. Run `python app.py`. The badge now shows "Gemini".
 
 By default it uses `gemini-flash-latest`, Google's name for its newest Flash
-model. Google renames its models often, so if that stops working, set
-`GEMINI_MODEL` in `.env` to one of the names `check_gemini.py` lists.
+model. It can be slow, so `GEMINI_MODEL=gemini-flash-lite-latest` is
+recommended. Google renames its models often, so if a name stops working,
+set `GEMINI_MODEL` in `.env` to one of the names `check_gemini.py` lists.
 
 Things to know about the free tier:
 - Google may use free-tier requests to improve its products. That's fine for
@@ -75,8 +76,8 @@ one case the learner sees the usual "Send again" message.
 
 Other ways to use it:
 - `python try_in_terminal.py operators` lets you chat with the engine in the terminal (topic: `variables`, `operators` or `control_flow`). It uses the same `.env` settings.
-- `python -m unittest discover tests` runs the 44 tests for the Flask version. They never call Gemini, so they cost nothing.
-- `node tests/test_static_site.js` runs the 28 matching tests for the GitHub Pages version (Node 18 or newer).
+- `python -m unittest discover tests` runs the 51 tests for the Flask version. They never call Gemini, so they cost nothing.
+- `node tests/test_static_site.js` runs the 32 matching tests for the GitHub Pages version (Node 18 or newer).
 
 The database is saved in `data/teaching.db`. Delete that file to start fresh.
 An older database is upgraded automatically when the app starts.
@@ -95,23 +96,31 @@ One of the Python tests fails if you forget, so the two versions can't drift apa
 ## What happens in a session
 
 1. **Getting to know you.** The tutor asks 3 diagnostic questions, one at a
-   time: the learner's coding experience, then two small questions about the
-   topic (for Operators, for example, what `7 / 2` gives).
+   time. The first asks about coding experience, and the next two depend on
+   the answer:
+   - *Never coded:* everyday questions without jargon, such as how to share 7
+     sweets between 2 friends.
+   - *Coded before:* a short piece of code to reason about, such as what
+     `7 // 2` gives.
 2. **Choosing a level.** The AI reads the answers and picks a level, either
    *beginner* or *some experience*. It records the reason and what the
    learner didn't know yet.
-3. **Explanation.** The AI explains at that level. Beginners get everyday
-   analogies (proposal Section 4.2). Learners with some experience get
-   technical terms and common mistakes.
-4. **Discussion.** Each reply from the learner is sorted into one of four
-   types:
-   - *Understood:* the tutor confirms the key point and moves on to the check.
-   - *Confused:* the tutor explains again with a different approach.
-   - *Question:* the tutor answers it and the learner stays in the discussion.
-   - *Unclear:* the tutor asks what the learner means.
-5. **Check.** Saying "it makes sense" isn't enough on its own. The tutor asks
-   short check questions, one at a time, such as predicting what a few lines
-   of code print.
+3. **Lesson in 3 parts.** Each topic is taught in 3 short parts (for
+   Variables: what a variable is, the basic types, converting between types).
+   Each part starts from a real-life situation, shows code, and ends with a
+   small question for the learner. Beginners get everyday analogies (proposal
+   Section 4.2). Learners with some experience get technical terms and common
+   mistakes. Each reply from the learner is sorted into one of four types:
+   - *Answered:* feedback on the answer (with the right answer if it was
+     wrong), then the next part. After the last part, a short summary.
+   - *Confused:* the same part again, explained a different way.
+   - *Question:* the tutor answers it, then repeats the small question.
+   - *Unclear* (for example only "ok"): the tutor asks them to try the question.
+
+   Every learner message needs only one AI reply, so the wait stays short.
+4. **Check.** The tutor asks check questions about what the lesson taught,
+   one at a time. Beginners get questions that apply one idea directly;
+   learners with some experience get ones that need an extra step.
    - A correct answer is confirmed with a short reason.
    - A wrong answer (or "I don't know") gets the right answer, a new
      explanation of that specific point, and another check question.
@@ -121,7 +130,7 @@ One of the Python tests fails if you forget, so the two versions can't drift apa
 
    These are quick comprehension checks that belong to the teaching
    (Objective 1). Graded practice exercises are still FYP2.
-6. **Done.** A finish card offers the next topic or the topic list. The
+5. **Done.** A finish card offers the next topic or the topic list. The
    learner can still ask questions in the finished lesson.
 
 The app decides the order of these steps. The AI only writes the content for
@@ -159,15 +168,15 @@ identifies.
 | `.env.example` | A template for the `.env` settings file. |
 | `build_pages.py` | Builds the GitHub Pages version in `docs/` from the files above. |
 | `docs/` | The GitHub Pages version. `docs/js/engine.js`, `prompts.js` and `fake-provider.js` are the browser versions of the Python engine, prompts and fake tutor. `storage.js` saves sessions in the browser instead of SQLite, and `backend-local.js` connects the page to them. `index.html`, `chat.js`, `chat.css` and `js/content.js` are generated by `build_pages.py`. |
-| `tests/test_engine.py` | 29 functional tests for the Flask version, including one that checks `docs/` is up to date. |
+| `tests/test_engine.py` | 36 functional tests for the Flask version, including one that checks `docs/` is up to date. |
 | `tests/test_providers.py` | 15 tests for the Gemini provider and the backup, with the HTTP request replaced by a stub. |
-| `tests/test_static_site.js` | 28 matching tests for the GitHub Pages version. They also check that the browser builds exactly the same prompts as Python (`tests/prompt_samples.json`). |
+| `tests/test_static_site.js` | 32 matching tests for the GitHub Pages version. They also check that the browser builds exactly the same prompts as Python (`tests/prompt_samples.json`). |
 
 ## Real, fake and not built yet
 
 **Working, and checked by the automated tests and in a browser:**
 - the step-by-step flow and level choice, for all three topics, with the fake tutor
-- re-explaining when the learner is confused
+- adaptive diagnostic questions, the lesson in 3 parts with a small question each, and re-explaining a part when the learner is confused
 - check questions, with re-explanation after a wrong answer
 - answering questions
 - prompts built per step
@@ -179,17 +188,18 @@ identifies.
 - desktop and mobile layout
 - the backup to the fake tutor when the AI can't be reached, with marked replies
 
-**Built, but not yet tested against the real Gemini API:**
-- `gemini.py` is written from Google's documentation and tested with stubbed
-  replies only (the development sandbox couldn't reach Google). Run
-  `python check_gemini.py`, then a full lesson, before relying on it.
-- How well the prompts work with a real model is not known yet. That needs
-  real lessons, and the prompts in `prompts.py` will probably need tuning.
+**Working with the real Gemini API, but still being tuned:**
+- `check_gemini.py` and a first lesson worked on the development laptop with
+  `GEMINI_MODEL=gemini-flash-lite-latest`. Replies took about 9 to 13 seconds.
+  `gemini-flash-latest` took longer than the 30-second limit.
+- The lesson-in-parts prompts are new and haven't been tried with Gemini
+  yet. How well they teach needs real lessons, and the prompts in
+  `prompts.py` will probably need more tuning.
 
 **Fake:**
 - Every tutor reply is pre-written.
-- The fake tutor judges replies with keyword rules, knows answers to only a few common questions per topic, and has two explanations per level, so a third "I don't get it" repeats the first.
-- It marks check answers by pattern matching, so an answer worded in an unexpected way can be marked wrong. A real model would judge the meaning. Each topic has 4 pre-written check questions.
+- The fake tutor judges replies with keyword rules and knows answers to only a few common questions per topic. Each part has one second explanation, so a second "I don't get it" on the same part repeats it.
+- It marks answers by pattern matching, so an answer worded in an unexpected way can be marked wrong. A real model would judge the meaning. Each topic has 4 pre-written check questions, the same for both levels.
 - If the learner asks a question during the check, the fake tutor treats it as an answer.
 
 **Not built yet:**

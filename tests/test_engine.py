@@ -46,13 +46,27 @@ class EngineFlowTests(unittest.TestCase):
     def say(self, text, **kw):
         return self.post(f"/api/sessions/{self.sid}/messages", text=text, **kw)
 
-    def beginner(self):
-        self.start()
+    def beginner(self, concept="variables"):
+        self.start(concept)
         self.say("No, never")
         self.say("I don't know")
         return self.say("not sure")
 
-    # ------------------------------------------------------------------
+    def experienced(self):
+        self.start()
+        self.say("Yes, I did a Java course")
+        self.say("25")
+        return self.say("3.5 is a float, \"7\" is a string and True is a bool")
+
+    def finish_parts(self, answers=("7", "float", "5")):
+        for answer in answers:
+            state = self.say(answer)
+        return state
+
+    def last(self, state, back=1):
+        return state["messages"][-back]
+
+    # ---- assessing -------------------------------------------------------
     def test_starts_with_welcome_and_first_diagnostic_question(self):
         state = self.start()
         tasks = [m["task"] for m in state["messages"]]
@@ -62,110 +76,163 @@ class EngineFlowTests(unittest.TestCase):
     def test_asks_three_questions_one_at_a_time_before_teaching(self):
         self.start()
         state = self.say("No, never")
-        self.assertEqual(state["messages"][-1]["task"], "diagnostic_question")
+        self.assertEqual(self.last(state)["task"], "diagnostic_question")
         state = self.say("a box?")
         self.assertEqual(state["session"]["questions_asked"], 3)
         self.assertEqual(state["session"]["stage"], "assess")
-        self.assertNotIn("explain", [m["task"] for m in state["messages"]])
+        self.assertNotIn("teach_part", [m["task"] for m in state["messages"]])
 
-    def test_beginner_gets_analogy_explanation(self):
-        state = self.beginner()
-        self.assertEqual(state["session"]["level"], "beginner")
-        self.assertEqual(state["session"]["stage"], "discuss")
-        self.assertIn("labelled box", state["messages"][-1]["content"])
-
-    def test_experienced_learner_gets_technical_explanation(self):
+    def test_new_learner_gets_everyday_diagnostic_questions(self):
         self.start()
-        self.say("Yes, I did a Java course")
-        self.say("A name that stores a value")
-        state = self.say("3.5 is a float and hello is a string")
-        self.assertEqual(state["session"]["level"], "some_experience")
-        self.assertIn("binds a name to a value", state["messages"][-1]["content"])
+        state = self.say("No, never coded")
+        self.assertIn("game remembers your score", self.last(state)["content"])
+        self.assertNotIn("```", self.last(state)["content"])
 
-    def test_confused_learner_gets_a_different_explanation(self):
+    def test_experienced_learner_gets_code_diagnostic_questions(self):
+        self.start()
+        state = self.say("Yes, some Python at school")
+        self.assertIn("```python", self.last(state)["content"])
+        state = self.say("25")
+        self.assertIn("`3.5`", self.last(state)["content"])
+
+    def test_level_decision_is_recorded(self):
+        self.beginner()
+        state = self.client.get(f"/api/sessions/{self.sid}").get_json()
+        self.assertTrue(state["session"]["level_reason"])
+        self.assertIn("what a variable is", state["session"]["gaps"])
+
+    # ---- teaching in parts ---------------------------------------------------
+    def test_beginner_starts_part_one_with_an_analogy(self):
         state = self.beginner()
-        first = state["messages"][-1]["content"]
+        s = state["session"]
+        self.assertEqual((s["level"], s["stage"], s["part"], s["parts_total"]), ("beginner", "teach", 1, 3))
+        self.assertEqual(self.last(state)["task"], "teach_part")
+        self.assertIn("labelled box", self.last(state)["content"])
+        self.assertIn("Your turn", self.last(state)["content"])          # every part ends with a small question
+
+    def test_experienced_learner_gets_technical_teaching(self):
+        state = self.experienced()
+        self.assertEqual(state["session"]["level"], "some_experience")
+        self.assertIn("binds a name to a value", self.last(state)["content"])
+
+    def test_answering_gives_feedback_then_the_next_part(self):
+        self.beginner()
+        state = self.say("7")
+        reply = self.last(state)
+        self.assertEqual(reply["task"], "teach:answered")
+        self.assertTrue(reply["content"].startswith("Exactly, `7`"))
+        self.assertIn("Part 2", reply["content"])
+        self.assertEqual(state["session"]["part"], 2)
+
+    def test_wrong_or_dont_know_answer_is_explained_and_lesson_continues(self):
+        self.beginner()
+        state = self.say("I don't know")
+        self.assertTrue(self.last(state)["content"].startswith("It prints `7`"))
+        self.assertEqual(state["session"]["part"], 2)
+
+    def test_confused_learner_gets_this_part_again_differently(self):
+        first = self.last(self.beginner())["content"]
         state = self.say("I don't understand")
-        self.assertEqual(state["messages"][-1]["task"], "reexplain")
-        self.assertNotEqual(state["messages"][-1]["content"], first)
-        self.assertEqual(state["session"]["reexplains"], 1)
+        self.assertEqual(self.last(state)["task"], "teach:confused")
+        self.assertNotEqual(self.last(state)["content"], first)
+        self.assertIn("Another way", self.last(state)["content"])
+        self.assertEqual((state["session"]["part"], state["session"]["reexplains"]), (1, 1))
 
     def test_confusion_phrasings_are_recognised(self):
         for text in ["I don't really get it", "it doesn't make sense", "I'm confused", "不懂"]:
             with self.subTest(text=text):
                 self.beginner()
-                self.assertEqual(self.say(text)["messages"][-1]["task"], "reexplain")
+                self.assertEqual(self.last(self.say(text))["task"], "teach:confused")
 
-    def test_question_is_answered_without_changing_stage(self):
+    def test_question_is_answered_and_small_question_repeated(self):
         self.beginner()
         state = self.say("What is a float?")
-        self.assertEqual(state["messages"][-1]["task"], "respond:question")
-        self.assertIn("decimal point", state["messages"][-1]["content"])
-        self.assertEqual(state["session"]["stage"], "discuss")
+        self.assertEqual(self.last(state)["task"], "teach:question")
+        self.assertIn("decimal point", self.last(state)["content"])
+        self.assertIn("coins = 7", self.last(state)["content"])
+        self.assertEqual(state["session"]["part"], 1)
 
-    def test_unclear_reply_asks_for_clarification(self):
+    def test_just_agreeing_asks_them_to_try_the_question(self):
         self.beginner()
-        state = self.say("hmm the box thing")
-        self.assertEqual(state["messages"][-1]["task"], "respond:unclear")
+        state = self.say("ok")
+        self.assertEqual(self.last(state)["task"], "teach:unclear")
+        self.assertEqual(state["session"]["part"], 1)
 
-    def test_understood_leads_to_a_check_question(self):
+    def test_after_the_last_part_comes_a_summary_and_a_check_question(self):
         self.beginner()
-        state = self.say("Yes, that makes sense")
+        state = self.finish_parts()
+        self.assertIn("whole lesson", self.last(state, 3)["content"])
+        self.assertEqual(self.last(state, 2)["task"], "check_start")
+        self.assertEqual(self.last(state)["task"], "check_question")
+        self.assertEqual((state["session"]["stage"], state["session"]["checks_asked"]), ("check", 1))
+
+    def test_older_discuss_sessions_continue_at_the_last_part(self):
+        self.beginner()
+        conn = storage.connect(os.path.join(self.tmp.name, "t.db"))
+        conn.execute("UPDATE sessions SET stage = 'discuss', part = 0 WHERE id = ?", (self.sid,))
+        conn.close()
+        state = self.say("5")
         self.assertEqual(state["session"]["stage"], "check")
-        self.assertEqual(state["messages"][-1]["task"], "check_question")
-        self.assertEqual(state["session"]["checks_asked"], 1)
 
+    # ---- checking ------------------------------------------------------------
     def test_beginner_needs_two_correct_checks(self):
         self.beginner()
-        self.say("Yes, that makes sense")
+        self.finish_parts()
         state = self.say("it's a string")
         self.assertEqual(state["session"]["stage"], "check")          # 1 of 2
         self.assertEqual([m["task"] for m in state["messages"][-2:]], ["check_correct", "check_question"])
         state = self.say("8")
         self.assertEqual(state["session"]["stage"], "complete")
-        self.assertEqual(state["messages"][-1]["content"], COMPLETE_PASSED)
-        state = self.say("What is a bool?")                                # questions still allowed
-        self.assertEqual(state["messages"][-1]["task"], "respond:question")
+        self.assertEqual(self.last(state)["content"], COMPLETE_PASSED)
 
     def test_experienced_learner_needs_one_correct_check(self):
-        self.start()
-        self.say("Yes, I did a Java course")
-        self.say("A name that stores a value")
-        self.say("3.5 is a float and hello is a string")
-        self.say("ok got it")
+        self.experienced()
+        self.finish_parts(("5", "int", "44"))
         state = self.say("str")
         self.assertEqual(state["session"]["checks_needed"], 1)
         self.assertEqual(state["session"]["stage"], "complete")
 
     def test_wrong_check_answer_is_explained_then_asked_again(self):
         self.beginner()
-        self.say("Yes, that makes sense")
+        self.finish_parts()
         state = self.say("an int")
         self.assertEqual(state["session"]["stage"], "check")
-        self.assertEqual(state["messages"][-2]["task"], "check_wrong")
-        self.assertIn("quotes", state["messages"][-2]["content"])
-        self.assertEqual(state["messages"][-1]["task"], "check_question")
+        self.assertEqual(self.last(state, 2)["task"], "check_wrong")
+        self.assertIn("quotes", self.last(state, 2)["content"])
+        self.assertEqual(self.last(state)["task"], "check_question")
         self.assertEqual(state["session"]["checks_correct"], 0)
 
     def test_lesson_ends_after_max_checks_marked_for_review(self):
         self.beginner()
-        self.say("Yes, that makes sense")
+        self.finish_parts()
         for _ in range(MAX_CHECKS):
             state = self.say("I don't know")
         self.assertEqual(state["session"]["stage"], "complete")
         self.assertEqual(state["session"]["checks_asked"], MAX_CHECKS)
-        self.assertEqual(state["messages"][-1]["content"], COMPLETE_REVIEW)
+        self.assertEqual(self.last(state)["content"], COMPLETE_REVIEW)
 
+    def test_questions_are_still_answered_after_the_lesson(self):
+        self.beginner()
+        self.finish_parts()
+        self.say("str")
+        self.say("8")
+        state = self.say("What is a bool?")
+        self.assertEqual(self.last(state)["task"], "answer_question")
+        self.assertIn("True", self.last(state)["content"])
+
+    def test_number_answers_are_matched_exactly(self):
+        self.beginner("operators")
+        self.finish_parts(("1", "False", "True"))
+        state = self.say("3.33")                                       # 10 // 3 is 3, not 3.33
+        self.assertEqual(self.last(state, 2)["task"], "check_wrong")
+
+    # ---- the other topics ----------------------------------------------------
     def test_operators_topic_full_lesson(self):
-        self.start("operators")
-        self.say("never coded")
-        self.say("no idea")
-        state = self.say("not sure")
-        self.assertEqual(state["session"]["level"], "beginner")
-        self.assertIn("calculator", state["messages"][-1]["content"])
+        state = self.beginner("operators")
+        self.assertIn("calculator", self.last(state)["content"])
         state = self.say("What is the difference between = and ==?")
-        self.assertIn("compares", state["messages"][-1]["content"])
-        self.say("ok, makes sense")
+        self.assertIn("compares", self.last(state)["content"])
+        self.finish_parts(("1", "False", "True"))
         self.say("3")
         state = self.say("2")
         self.assertEqual(state["session"]["stage"], "complete")
@@ -173,22 +240,15 @@ class EngineFlowTests(unittest.TestCase):
     def test_control_flow_topic_full_lesson(self):
         self.start("control_flow")
         self.say("Yes, Python at school")
-        self.say("It checks a condition and decides what to run")
-        state = self.say("3 times")
+        self.say("Pass")
+        state = self.say("4 times: 1, 2, 3, 4")
         self.assertEqual(state["session"]["level"], "some_experience")
-        self.assertIn("indentation", state["messages"][-1]["content"])
-        self.say("got it")
+        self.assertIn("indentation", self.last(state)["content"])
+        self.finish_parts(("pass", "1, 5, 9", "3"))
         state = self.say("big")
-        self.assertEqual(state["messages"][-2]["task"], "check_wrong")
+        self.assertEqual(self.last(state, 2)["task"], "check_wrong")
         state = self.say("4 times")
         self.assertEqual(state["session"]["stage"], "complete")
-
-    def test_number_answers_are_matched_exactly(self):
-        self.start("operators")
-        for text in ["no", "no", "no", "yes ok"]:
-            self.say(text)
-        state = self.say("3.33")                                       # 10 // 3 is 3, not 3.33
-        self.assertEqual(state["messages"][-2]["task"], "check_wrong")
 
     def test_disabled_topic_refused(self):
         self.post("/api/sessions", concept="oop", expect=404)
@@ -242,26 +302,40 @@ class EngineFlowTests(unittest.TestCase):
 
 
 class PromptTests(unittest.TestCase):
+    FIELDS = dict(number=1, total=3, focus="x", level_description="y", strategy="z", gaps="g", attempt=1,
+                  part=1, parts_total=3, part_topic="p", parts_list="l", next_part="n", check_difficulty="c")
+
     def test_every_task_prompt_includes_the_tutor_rules(self):
         concept = CONCEPTS["variables"]
-        fields = dict(number=1, total=3, focus="x", level_description="y", strategy="z", gaps="g", attempt=1)
-        self.assertIn("check_question", prompts.TASKS)
-        self.assertIn("grade_check", prompts.TASKS)
+        self.assertTrue({"teach_part", "teach_turn", "check_question", "grade_check", "answer_question"} <= set(prompts.TASKS))
         for task in prompts.TASKS:
-            text = prompts.system_prompt(task, concept, **fields)
+            text = prompts.system_prompt(task, concept, **self.FIELDS)
             self.assertIn("Act as a teacher", text)
+            self.assertIn("Never greet them", text)
             self.assertIn("Variables and Data Types", text)
 
-    def test_explain_prompt_uses_level_strategy(self):
-        text = prompts.system_prompt("explain", CONCEPTS["variables"], level_description=prompts.LEVELS["beginner"],
-                                     strategy=prompts.STRATEGIES["beginner"], gaps="what a variable is")
+    def test_teaching_prompt_uses_level_strategy_and_parts(self):
+        concept = CONCEPTS["variables"]
+        text = prompts.system_prompt("teach_part", concept, level_description=prompts.LEVELS["beginner"],
+                                     strategy=prompts.STRATEGIES["beginner"], gaps="what a variable is",
+                                     parts_total=3, parts_list=prompts.parts_list(concept), part_topic=concept["parts"][0])
         self.assertIn("everyday analogy", text)
         self.assertIn("what a variable is", text)
+        self.assertIn("3. type conversion", text)
+        self.assertIn("real-life situation", text)
 
-    def test_diagnostic_focus_follows_the_topic(self):
+    def test_every_enabled_topic_has_three_parts(self):
+        for concept in CONCEPTS.values():
+            if concept["enabled"]:
+                self.assertEqual(len(concept["parts"]), 3)
+                self.assertEqual(len(concept["focus"]), 2)
+
+    def test_diagnostic_focus_has_both_versions(self):
         self.assertIn("experience", prompts.diagnostic_focus(CONCEPTS["operators"], 1))
-        self.assertIn("7 / 2", prompts.diagnostic_focus(CONCEPTS["operators"], 2))
-        self.assertIn("range(3)", prompts.diagnostic_focus(CONCEPTS["control_flow"], 3))
+        text = prompts.diagnostic_focus(CONCEPTS["operators"], 2)
+        self.assertIn("sweets", text)
+        self.assertIn("7 / 2", text)
+        self.assertIn("range(1, 5)", prompts.diagnostic_focus(CONCEPTS["control_flow"], 3))
 
     def test_old_database_gets_new_columns(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -273,7 +347,7 @@ class PromptTests(unittest.TestCase):
             conn = storage.connect(path)
             columns = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)")}
             conn.close()
-            self.assertTrue({"checks_asked", "checks_correct"} <= columns)
+            self.assertTrue({"checks_asked", "checks_correct", "part"} <= columns)
 
     def test_github_pages_files_are_up_to_date(self):
         import build_pages

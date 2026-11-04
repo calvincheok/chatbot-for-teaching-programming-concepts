@@ -9,7 +9,8 @@
 const LEVEL_TEXT = { beginner: "a complete beginner", some_experience: "someone with some programming experience" };
 const QUICK = {
   assess: ["I don't know"],
-  discuss: ["That makes sense", "I don't get it"],
+  teach: ["I don't know", "I don't get it"],
+  discuss: ["I don't know", "I don't get it"],      // sessions saved before the lesson had parts
   check: ["I don't know"],
   complete: [],
 };
@@ -172,7 +173,7 @@ function render(data, mode = "replace") {
     $("input").value = ui.drafts[s.id] || "";
     autosize();
   }
-  $("input").placeholder = s.stage === "assess" || s.stage === "check" ? "Type your answer..." : "Reply or ask a question...";
+  $("input").placeholder = s.stage === "complete" ? "Ask a question..." : "Type your answer...";
   scrollDown();
 }
 
@@ -187,18 +188,20 @@ function renderTutorChip(data) {
     : "Replies come from a real AI model. If it can't be reached, a pre-written reply is used and marked as such.";
 }
 
-// Four phases: diagnostic questions, explanation, check questions, done.
+// Four phases: diagnostic questions, the lesson in parts, check questions, done.
 function renderTrack(s) {
   const asked = s.stage === "assess" ? s.questions_asked - 1 : s.questions_total;
   const needed = s.checks_needed || 2;
-  const at = s.stage === "complete" ? 4 : ["assess", "discuss", "check"].indexOf(s.stage);   // complete: all four filled
+  const at = { assess: 0, teach: 1, discuss: 1, check: 2, complete: 4 }[s.stage];   // complete: all four filled
+  const parts = s.parts_total || 3;
+  const partsDone = at > 1 ? parts : at === 1 ? (s.part || parts) - 1 : 0;
   const dots = (n, filled) => Array.from({ length: n }, (_, i) => el("span", { class: i < filled ? "filled" : "" }));
   const phase = (i, label, line) => el("div", { class: `phase ${i < at ? "done" : i === at ? "now" : ""}${line ? " dots" : ""}` },
     el("div", { class: "bar-line" }, line || []), el("span", { text: label }));
   $("track").replaceChildren(
     phase(0, s.stage === "assess" ? `Questions (${Math.min(asked + 1, s.questions_total)} of ${s.questions_total})` : "Questions",
       dots(s.questions_total, asked)),
-    phase(1, "Explanation"),
+    phase(1, at === 1 ? `Lesson (${Math.min(partsDone + 1, parts)} of ${parts})` : "Lesson", dots(parts, partsDone)),
     phase(2, s.stage === "check" ? `Check (${s.checks_correct} of ${needed})` : "Check", dots(needed, Math.min(s.checks_correct || 0, needed))),
     phase(3, "Done"),
   );

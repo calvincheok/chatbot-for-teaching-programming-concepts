@@ -17,11 +17,20 @@ PyTutor.prompts = (function () {
     return rules + "\n\n" + fill(P.TASKS[task], fields || {});
   }
 
-  // What diagnostic question `number` (1-based) should ask about.
+  // What diagnostic question `number` (1-based) should ask about. Questions 2 and 3
+  // depend on the answer to question 1, so the instruction holds both versions.
   function diagnosticFocus(concept, number) {
-    const focus = [P.EXPERIENCE_FOCUS].concat(concept.focus || []);
-    return focus[(number - 1) % focus.length];
+    if (number <= 1 || !(concept.focus || []).length) return P.EXPERIENCE_FOCUS;
+    const focus = concept.focus[(number - 2) % concept.focus.length];
+    return "Look at their answer to question 1.\n" +
+      `- If they have never programmed: ${focus.new} Use everyday words and no programming terms.\n` +
+      `- If they have programmed before: ${focus.experienced}`;
   }
 
-  return { LEVELS: P.LEVELS, STRATEGIES: P.STRATEGIES, TASKS: P.TASKS, systemPrompt, diagnosticFocus };
+  function partsList(concept) {
+    return concept.parts.map((topic, i) => `${i + 1}. ${topic}`).join("\n");
+  }
+
+  return { LEVELS: P.LEVELS, STRATEGIES: P.STRATEGIES, TASKS: P.TASKS, CHECK_DIFFICULTY: P.CHECK_DIFFICULTY,
+           systemPrompt, diagnosticFocus, partsList };
 })();

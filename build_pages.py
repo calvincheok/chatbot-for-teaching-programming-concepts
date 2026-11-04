@@ -56,6 +56,7 @@ def content_js() -> str:
             "BASE_RULES": prompts.BASE_RULES,
             "TASKS": {k: _js_template(v) for k, v in prompts.TASKS.items()},
             "EXPERIENCE_FOCUS": prompts.EXPERIENCE_FOCUS,
+            "CHECK_DIFFICULTY": prompts.CHECK_DIFFICULTY,
         },
         "ENGINE": {
             "DIAGNOSTIC_QUESTIONS": engine.DIAGNOSTIC_QUESTIONS,
@@ -71,6 +72,7 @@ def content_js() -> str:
             "PATTERNS": fake_content.PATTERNS,
             "TOPICS": fake_content.TOPICS,
             "UNKNOWN_QUESTION": fake_content.UNKNOWN_QUESTION,
+            "AFTER_LESSON": fake_content.AFTER_LESSON,
         },
     }
     lines = [
@@ -98,13 +100,17 @@ def index_html() -> str:
 
 def prompt_samples() -> str:
     fields = {"number": 2, "total": 3, "focus": "FOCUS", "level_description": prompts.LEVELS["beginner"],
-              "strategy": prompts.STRATEGIES["beginner"], "gaps": "GAPS", "attempt": 1}
+              "strategy": prompts.STRATEGIES["beginner"], "gaps": "GAPS", "attempt": 1, "part": 2, "parts_total": 3,
+              "part_topic": "PART", "parts_list": "1. A\n2. B", "next_part": "NEXT", "check_difficulty": "HARD"}
     samples = []
     for concept_id, concept in CONCEPTS.items():
         if concept["enabled"]:
             for task in prompts.TASKS:
                 samples.append({"task": task, "concept": concept_id, "fields": fields,
                                 "prompt": prompts.system_prompt(task, concept, **fields)})
+            for number in (1, 2, 3):
+                samples.append({"focus": number, "concept": concept_id, "prompt": prompts.diagnostic_focus(concept, number)})
+            samples.append({"parts_list": True, "concept": concept_id, "prompt": prompts.parts_list(concept)})
     return json.dumps(samples, ensure_ascii=False, indent=1) + "\n"
 
 

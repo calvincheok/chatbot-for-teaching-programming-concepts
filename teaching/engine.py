@@ -2,18 +2,22 @@
 
 The app, not the model, controls the order of teaching:
 
-    assess   ask diagnostic questions one at a time (3 by default)
+    assess   ask diagnostic questions one at a time (3). Questions 2 and 3
+             depend on the answer to question 1: everyday questions for
+             someone who has never coded, code questions for someone who has.
              -> the model classifies the learner's level from the answers
-    discuss  explain at that level, then read each learner reply:
-               understood -> confirm, then move on to check
-               confused   -> explain again with a different approach
-               question   -> answer it, stay here
-               unclear    -> ask what they mean, stay here
-    check    ask short check questions, one at a time, to confirm they really
-             understood. A wrong answer is followed by a targeted re-explanation
-             and another question. Beginners need 2 correct answers, learners
-             with some experience need 1. After 4 questions the lesson ends
-             anyway, marked as worth reviewing.
+    teach    teach the lesson in parts (3 per topic), at that level. Each part
+             ends with a small question. One model call per learner message:
+               answered -> feedback on their answer, then the next part
+                           (after the last part: a summary, then check)
+               confused -> this part again, explained a different way
+               question -> answer it, then the small question again
+               unclear  -> invite them to try the small question
+    check    ask check questions about what was taught, one at a time. A wrong
+             answer is followed by a targeted re-explanation and another
+             question. Beginners need 2 correct answers, learners with some
+             experience need 1. After 4 questions the lesson ends anyway,
+             marked as worth reviewing.
     complete the lesson is finished; they can still ask questions
 
 For each turn the engine builds a structured system prompt (prompts.py) and
@@ -207,7 +211,9 @@ class TeachingEngine:
                 return self._assess_turn(session, concept, history, text, learner_id)
             if session["stage"] == "check":
                 return self._check_turn(session, concept, history, text, learner_id)
-            return self._discuss_turn(session, concept, history, text, learner_id)
+            if session["stage"] == "complete":
+                return self._question_turn(session, concept, history, text, learner_id)
+            return self._teach_turn(session, concept, history, text, learner_id)
 
     # ---- assess: diagnostic questions, then level -----------------------------
     def _assess_turn(self, session, concept, history, text, learner_id) -> dict:
@@ -223,56 +229,76 @@ class TeachingEngine:
                 conn.execute("UPDATE sessions SET questions_asked = ?, updated_at = ? WHERE id = ?", (asked + 1, storage.now(), sid))
             return self.state(sid, learner_id)
 
-        # All diagnostic questions answered: classify, then explain at that level.
+        # All diagnostic questions answered: classify, then teach part 1 at that level.
         result = self._checked(lambda: parse_json_reply(
             self._ask(sid, "classify_level", concept, history),
             {"level": set(prompts.LEVELS), "reason": str}))
         gaps = [g for g in result.get("gaps", []) if isinstance(g, str)][:5] if isinstance(result.get("gaps"), list) else []
         level = result["level"]
-        explanation = self._checked(lambda: check_text(self._ask(
-            sid, "explain", concept, history,
+        lesson = self._checked(lambda: check_text(self._ask(
+            sid, "teach_part", concept, history,
             level_description=prompts.LEVELS[level], strategy=prompts.STRATEGIES[level],
-            gaps=", ".join(gaps) or "nothing specific")))
+            gaps=", ".join(gaps) or "nothing specific", parts_total=len(concept["parts"]),
+            parts_list=prompts.parts_list(concept), part_topic=concept["parts"][0])))
         with self._transaction() as conn:
             self._add(conn, sid, "learner", text)
-            self._add(conn, sid, "app", f"Thanks! I'll explain this for {prompts.LEVELS[level]}.", "level_chosen")
-            self._add(conn, sid, "tutor", explanation, "explain")
-            conn.execute("UPDATE sessions SET stage = 'discuss', level = ?, level_reason = ?, gaps = ?, updated_at = ? WHERE id = ?",
+            self._add(conn, sid, "app", f"Thanks! I'll teach this for {prompts.LEVELS[level]}, in {len(concept['parts'])} short parts.", "level_chosen")
+            self._add(conn, sid, "tutor", lesson, "teach_part")
+            conn.execute("UPDATE sessions SET stage = 'teach', part = 1, level = ?, level_reason = ?, gaps = ?, updated_at = ? WHERE id = ?",
                          (level, result["reason"], storage.dumps(gaps), storage.now(), sid))
             self._event(conn, sid, "level_chosen", {"level": level, "reason": result["reason"], "gaps": gaps})
         return self.state(sid, learner_id)
 
-    # ---- discuss: respond, re-explain when confused -------------------------
-    def _discuss_turn(self, session, concept, history, text, learner_id) -> dict:
+    # ---- teach: the lesson in parts, one model call per learner message --------
+    def _teach_turn(self, session, concept, history, text, learner_id) -> dict:
         sid = session["id"]
         level = session["level"]
+        total = len(concept["parts"])
+        part = min(session["part"] or total, total)       # older "discuss" sessions continue at the last part
+        last = part >= total
         result = self._checked(lambda: parse_json_reply(
-            self._ask(sid, "respond", concept, history, level_description=prompts.LEVELS[level]),
-            {"intent": {"understood", "confused", "question", "unclear"}, "reply": str}))
+            self._ask(sid, "teach_turn", concept, history,
+                      part=part, parts_total=total, part_topic=concept["parts"][part - 1],
+                      next_part=("none: this was the last part" if last else f"part {part + 1}: {concept['parts'][part]}"),
+                      level_description=prompts.LEVELS[level], strategy=prompts.STRATEGIES[level],
+                      attempt=session["reexplains"] + 1),
+            {"intent": {"answered", "confused", "question", "unclear"}, "reply": str}))
         intent = result["intent"]
         reply = self._checked(lambda: check_text(result["reply"]))
-        follow_up = history + [{"role": "assistant", "content": reply}]
-        reexplanation = check_question = None
-        if intent == "confused":
-            reexplanation = self._checked(lambda: check_text(self._ask(
-                sid, "reexplain", concept, follow_up,
-                level_description=prompts.LEVELS[level], strategy=prompts.STRATEGIES[level], attempt=session["reexplains"] + 1)))
-        elif intent == "understood" and session["stage"] == "discuss":
-            check_question = self._checked(lambda: check_text(self._ask(
-                sid, "check_question", concept, follow_up,
-                level_description=prompts.LEVELS[level], number=session["checks_asked"] + 1)))
+        check_question = None
+        if intent == "answered" and last:
+            check_question = self._ask_check(sid, concept, level, 1, history + [{"role": "assistant", "content": reply}])
         with self._transaction() as conn:
             self._add(conn, sid, "learner", text)
-            self._add(conn, sid, "tutor", reply, f"respond:{intent}")
-            if reexplanation:
-                self._add(conn, sid, "tutor", reexplanation, "reexplain")
+            self._add(conn, sid, "tutor", reply, f"teach:{intent}")
+            if intent == "confused":
                 conn.execute("UPDATE sessions SET reexplains = reexplains + 1 WHERE id = ?", (sid,))
-                self._event(conn, sid, "reexplained", {"attempt": session["reexplains"] + 1})
-            if check_question:
+                self._event(conn, sid, "reexplained", {"part": part, "attempt": session["reexplains"] + 1})
+            elif intent == "answered" and not last:
+                conn.execute("UPDATE sessions SET part = ? WHERE id = ?", (part + 1, sid))
+                self._event(conn, sid, "part_done", {"part": part})
+            elif check_question:
                 self._add(conn, sid, "app", "Quick check before we finish.", "check_start")
                 self._add(conn, sid, "tutor", check_question, "check_question")
-                conn.execute("UPDATE sessions SET stage = 'check', checks_asked = checks_asked + 1 WHERE id = ?", (sid,))
-                self._event(conn, sid, "understood", {"reexplains": session["reexplains"]})
+                conn.execute("UPDATE sessions SET stage = 'check', part = ?, checks_asked = 1 WHERE id = ?", (total, sid))
+                self._event(conn, sid, "part_done", {"part": part})
+            conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (storage.now(), sid))
+        return self.state(sid, learner_id)
+
+    def _ask_check(self, sid, concept, level, number, history) -> str:
+        return self._checked(lambda: check_text(self._ask(
+            sid, "check_question", concept, history,
+            level_description=prompts.LEVELS[level], number=number,
+            parts_list=prompts.parts_list(concept), check_difficulty=prompts.CHECK_DIFFICULTY[level])))
+
+    # ---- complete: questions are still welcome --------------------------------
+    def _question_turn(self, session, concept, history, text, learner_id) -> dict:
+        sid = session["id"]
+        reply = self._checked(lambda: check_text(self._ask(
+            sid, "answer_question", concept, history, level_description=prompts.LEVELS[session["level"]])))
+        with self._transaction() as conn:
+            self._add(conn, sid, "learner", text)
+            self._add(conn, sid, "tutor", reply, "answer_question")
             conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (storage.now(), sid))
         return self.state(sid, learner_id)
 
@@ -291,9 +317,7 @@ class TeachingEngine:
         finished = passed or number >= MAX_CHECKS
         next_question = None
         if not finished:
-            next_question = self._checked(lambda: check_text(self._ask(
-                sid, "check_question", concept, history + [{"role": "assistant", "content": feedback}],
-                level_description=prompts.LEVELS[level], number=number + 1)))
+            next_question = self._ask_check(sid, concept, level, number + 1, history + [{"role": "assistant", "content": feedback}])
         with self._transaction() as conn:
             self._add(conn, sid, "learner", text)
             self._add(conn, sid, "tutor", feedback, "check_correct" if correct else "check_wrong")
@@ -322,6 +346,8 @@ class TeachingEngine:
                 "gaps": storage.loads(s["gaps"], []),
                 "questions_asked": s["questions_asked"], "questions_total": DIAGNOSTIC_QUESTIONS,
                 "reexplains": s["reexplains"],
+                "part": s["part"] or (len(CONCEPTS[s["concept"]]["parts"]) if s["level"] else 0),
+                "parts_total": len(CONCEPTS[s["concept"]]["parts"]),
                 "checks_asked": s["checks_asked"], "checks_correct": s["checks_correct"],
                 "checks_needed": CHECKS_NEEDED.get(s["level"]), "checks_max": MAX_CHECKS,
                 "created_at": s["created_at"], "updated_at": s["updated_at"],

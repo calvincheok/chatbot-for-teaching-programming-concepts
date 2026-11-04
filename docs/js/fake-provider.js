@@ -30,44 +30,55 @@ PyTutor.FakeProvider = (function () {
     return fail("The fake tutor has no content for this topic.");
   }
 
+  const hasCoded = (answer) => RX.experience.test(answer) && !RX.no_experience.test(answer);
+  function faq(topic, text) {
+    for (const [keywords, answer] of topic.faq) if (keywords.some((k) => text.includes(k))) return answer;
+    return F.UNKNOWN_QUESTION;
+  }
+  const partText = (part, intro) => `${part[intro || "teach"]}\n\n${part.question}`;
+
   function reply(task, systemPrompt, history) {
     const topic = topicOf(systemPrompt);
     const text = last(history, "user").toLowerCase();
+    let answers = history.filter((m) => m.role === "user").map((m) => m.content.toLowerCase());
 
     if (task === "diagnostic_question") {
       const n = number(/question number (\d+)/, systemPrompt);
-      return topic.diagnostic[(n - 1) % topic.diagnostic.length];
+      const question = topic.diagnostic[(n - 1) % topic.diagnostic.length];
+      if (typeof question === "string") return question;
+      // Questions 2 and 3 depend on the answer to question 1.
+      const first = answers[answers.length - (n - 1)];
+      return question[first !== undefined && hasCoded(first) ? "experienced" : "new"];
     }
 
     if (task === "classify_level") {
-      const answers = history.filter((m) => m.role === "user").map((m) => m.content.toLowerCase()).slice(-3);
-      let score = 0;
-      const gaps = [];
-      if (answers.length && RX.experience.test(answers[0]) && !RX.no_experience.test(answers[0])) score += 1;
-      topic.classify.forEach((rule, i) => {
-        if (answers.length > i + 1 && new RegExp(rule.pattern).test(answers[i + 1])) score += 1;
-        else gaps.push(rule.gap);
-      });
-      const level = score >= 2 ? "some_experience" : "beginner";
-      const reason = level === "some_experience" ? "They showed some experience and understanding." : "They are new to these ideas.";
+      answers = answers.slice(-3);
+      const coded = answers.length > 0 && hasCoded(answers[0]);
+      const gaps = topic.classify.filter((rule, i) => !(answers.length > i + 1 && new RegExp(rule.pattern).test(answers[i + 1]))).map((r) => r.gap);
+      const level = coded && gaps.length < topic.classify.length ? "some_experience" : "beginner";
+      const reason = level === "some_experience" ? "They have coded before and answered the questions well."
+        : !coded ? "They are new to programming." : "They have coded a little but are new to these ideas.";
       return JSON.stringify({ level, reason, gaps });
     }
 
     const level = systemPrompt.includes("some programming experience") ? "some_experience" : "beginner";
-    const explanations = topic.explain[level];
-    if (task === "explain") return explanations[0];
-    if (task === "reexplain") return explanations[number(/attempt (\d+)/, systemPrompt) % explanations.length];
+    const parts = topic.parts[level];
 
-    if (task === "respond") {
-      if (text.includes("?")) {
-        for (const [keywords, answer] of topic.faq) {
-          if (keywords.some((k) => text.includes(k))) return JSON.stringify({ intent: "question", reply: answer + "\n\nAnything else you'd like to ask?" });
-        }
-        return JSON.stringify({ intent: "question", reply: F.UNKNOWN_QUESTION });
+    if (task === "teach_part") return partText(parts[0]);
+
+    if (task === "teach_turn") {
+      const n = number(/teaching part (\d+) of/, systemPrompt);
+      const part = parts[Math.min(n, parts.length) - 1];
+      let reply, intent;
+      if (text.includes("?")) [reply, intent] = [`${faq(topic, text)}\n\n${part.question}`, "question"];
+      else if (RX.confused.test(text)) [reply, intent] = [partText(part, "again"), "confused"];
+      else if (RX.only_agreeing.test(text)) [reply, intent] = [`Great! Before we move on, have a go at this:\n\n${part.question}`, "unclear"];
+      else {
+        const feedback = new RegExp(part.answer).test(text) ? part.right : part.wrong;
+        const follow = n < parts.length ? partText(parts[n]) : topic.summary;
+        [reply, intent] = [`${feedback}\n\n${follow}`, "answered"];
       }
-      if (RX.confused.test(text)) return JSON.stringify({ intent: "confused", reply: "No problem, let me explain it another way." });
-      if (RX.understood.test(text)) return JSON.stringify({ intent: "understood", reply: topic.summary });
-      return JSON.stringify({ intent: "unclear", reply: "I'm not sure what you mean. Does the explanation make sense, or is there a part you'd like me to explain again?" });
+      return JSON.stringify({ intent, reply });
     }
 
     if (task === "check_question") {
@@ -86,6 +97,8 @@ PyTutor.FakeProvider = (function () {
       return fail("The fake tutor could not find the check question it asked.");
     }
 
+    if (task === "answer_question") return text.includes("?") ? faq(topic, text) : F.AFTER_LESSON;
+
     return fail(`The fake provider has no reply for task '${task}'.`);
   }
 
@@ -93,6 +106,7 @@ PyTutor.FakeProvider = (function () {
     constructor(options) {
       options = options || {};
       this.name = "fake";
+      this.label = "Fake tutor";
       this.isFake = true;
       this.delayMs = options.delayMs != null ? options.delayMs : 500;   // feels like a real reply
       // Tests use these to prove failures are handled, not hidden.

@@ -17,12 +17,13 @@ CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
     learner_id TEXT NOT NULL,
     concept TEXT NOT NULL,
-    stage TEXT NOT NULL,              -- assess | discuss | check | complete
+    stage TEXT NOT NULL,              -- assess | teach | check | complete (older sessions: discuss)
     level TEXT,                       -- beginner | some_experience
     level_reason TEXT,
     gaps TEXT NOT NULL DEFAULT '[]',
     questions_asked INTEGER NOT NULL DEFAULT 0,
     reexplains INTEGER NOT NULL DEFAULT 0,
+    part INTEGER NOT NULL DEFAULT 0,  -- which lesson part is being taught (1-based)
     checks_asked INTEGER NOT NULL DEFAULT 0,
     checks_correct INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
@@ -83,6 +84,7 @@ ADDED_COLUMNS = {
     "sessions": {
         "checks_asked": "INTEGER NOT NULL DEFAULT 0",
         "checks_correct": "INTEGER NOT NULL DEFAULT 0",
+        "part": "INTEGER NOT NULL DEFAULT 0",
     },
 }
 
