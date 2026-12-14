@@ -48,6 +48,12 @@ class FallbackProvider(LLMProvider):
         """Which provider answered the most recent call in this thread (read by the engine's call log)."""
         return getattr(self._local, "used", self.primary.name)
 
+    @property
+    def model(self) -> str | None:
+        """The model that answered the most recent call in this thread (None when the fake tutor did)."""
+        provider = self.primary if self.last_used == self.primary.name else self.backup
+        return getattr(provider, "model", None)
+
     def generate(self, task, system_prompt, history):
         self._local.used = self.primary.name
         try:

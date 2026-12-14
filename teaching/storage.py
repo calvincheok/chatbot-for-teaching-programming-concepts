@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id TEXT,
     provider TEXT NOT NULL,
+    model TEXT,                       -- e.g. gemini-flash-lite-latest; empty for the fake tutor
     task TEXT NOT NULL,
     ok INTEGER NOT NULL,
     error TEXT,
@@ -85,6 +86,9 @@ ADDED_COLUMNS = {
         "checks_asked": "INTEGER NOT NULL DEFAULT 0",
         "checks_correct": "INTEGER NOT NULL DEFAULT 0",
         "part": "INTEGER NOT NULL DEFAULT 0",
+    },
+    "llm_calls": {
+        "model": "TEXT",
     },
 }
 

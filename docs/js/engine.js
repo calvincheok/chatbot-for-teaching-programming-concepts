@@ -61,30 +61,48 @@ PyTutor.createEngine = function (provider, storage) {
     return text.trim();
   }
 
-  // One provider call: build the prompt, call, log the call on the session.
-  async function ask(session, task, concept, history, fields) {
+  // A reply check for JSON tasks. A "reply" field shown to the learner is checked like plain text.
+  function jsonReply(required) {
+    return (text) => {
+      const data = parseJsonReply(text, required);
+      if ("reply" in required) data.reply = checkText(data.reply);
+      return data;
+    };
+  }
+
+  // One provider call: build the prompt, call, check the reply, log the call on the session.
+  // `validate` checks the reply and returns what the engine uses. A reply that fails the
+  // check is logged as a failed call, with the reason in `error`.
+  async function ask(session, task, concept, history, fields, validate = checkText) {
     const system = prompts.systemPrompt(task, concept, fields);
     const started = performance.now();
-    const log = { task, provider: provider.name, ok: true, error: null, created_at: now() };
+    const log = { task, provider: provider.name, model: provider.model || null, ok: true, error: null, created_at: now() };
     try {
-      return await provider.generate(task, system, history);
-    } catch (err) {
-      log.ok = false;
-      log.error = String((err && err.message) || err);
-      throw new EngineError(`The tutor couldn't reply (${log.error}). Your message is kept, so you can send it again.`, true);
+      let text;
+      try {
+        text = await provider.generate(task, system, history);
+      } catch (err) {
+        log.ok = false;
+        log.error = String((err && err.message) || err);
+        throw new EngineError(`The tutor couldn't reply (${log.error}). Your message is kept, so you can send it again.`, true);
+      }
+      try {
+        return validate(text);
+      } catch (err) {
+        if (!(err instanceof ProviderError)) throw err;
+        log.ok = false;
+        log.error = `Reply rejected: ${err.message}`;
+        throw new EngineError(`${err.message} Please send your message again.`, true);
+      }
     } finally {
       log.duration_ms = Math.round(performance.now() - started);
       session._pendingCalls.push(log);
     }
   }
 
-  // Run a validation step; a bad model reply becomes a retryable error.
-  function checked(fn) {
-    try { return fn(); }
-    catch (err) {
-      if (err instanceof ProviderError) throw new EngineError(`${err.message} Please send your message again.`, true);
-      throw err;
-    }
+  // The check questions already asked in this lesson, for the check_question prompt.
+  function askedChecks(s) {
+    return s.messages.filter((m) => m.task === "check_question").map((m) => `- ${m.content.trim()}`).join("\n") || "none yet";
   }
 
   function historyOf(session) {
@@ -131,9 +149,8 @@ PyTutor.createEngine = function (provider, storage) {
       created_at: ts, updated_at: ts, messages: [], events: [], llm_calls: [],
     });
     const welcome = E.WELCOME.replace("{title}", concept.title);
-    const raw = await ask(s, "diagnostic_question", concept, [{ role: "assistant", content: welcome }],
+    const first = await ask(s, "diagnostic_question", concept, [{ role: "assistant", content: welcome }],
       { number: 1, total: E.DIAGNOSTIC_QUESTIONS, focus: prompts.diagnosticFocus(concept, 1) });
-    const first = checked(() => checkText(raw));
     add(s, "tutor", welcome, "welcome");
     add(s, "tutor", first, "diagnostic_question");
     event(s, "session_started", { concept: conceptId });
@@ -165,25 +182,23 @@ PyTutor.createEngine = function (provider, storage) {
   async function assessTurn(s, concept, history, text) {
     const asked = s.questions_asked;
     if (asked < E.DIAGNOSTIC_QUESTIONS) {
-      const raw = await ask(s, "diagnostic_question", concept, history, {
+      const question = await ask(s, "diagnostic_question", concept, history, {
         number: asked + 1, total: E.DIAGNOSTIC_QUESTIONS, focus: prompts.diagnosticFocus(concept, asked + 1),
       });
-      const question = checked(() => checkText(raw));
       add(s, "learner", text);
       add(s, "tutor", question, "diagnostic_question");
       s.questions_asked = asked + 1;
       return;
     }
     // All diagnostic questions answered: classify, then teach part 1 at that level.
-    const rawLevel = await ask(s, "classify_level", concept, history, {});
-    const result = checked(() => parseJsonReply(rawLevel, { level: Object.keys(prompts.LEVELS), reason: "string" }));
+    const result = await ask(s, "classify_level", concept, history, {},
+      jsonReply({ level: Object.keys(prompts.LEVELS), reason: "string" }));
     const gaps = Array.isArray(result.gaps) ? result.gaps.filter((g) => typeof g === "string").slice(0, 5) : [];
     const level = result.level;
-    const rawLesson = await ask(s, "teach_part", concept, history, {
+    const lesson = await ask(s, "teach_part", concept, history, {
       level_description: prompts.LEVELS[level], strategy: prompts.STRATEGIES[level], gaps: gaps.join(", ") || "nothing specific",
       parts_total: concept.parts.length, parts_list: prompts.partsList(concept), part_topic: concept.parts[0],
     });
-    const lesson = checked(() => checkText(rawLesson));
     add(s, "learner", text);
     add(s, "app", `Thanks! I'll teach this for ${prompts.LEVELS[level]}, in ${concept.parts.length} short parts.`, "level_chosen");
     add(s, "tutor", lesson, "teach_part");
@@ -197,13 +212,12 @@ PyTutor.createEngine = function (provider, storage) {
     const total = concept.parts.length;
     const part = Math.min(s.part || total, total);   // older "discuss" sessions continue at the last part
     const isLast = part >= total;
-    const raw = await ask(s, "teach_turn", concept, history, {
+    const result = await ask(s, "teach_turn", concept, history, {
       part, parts_total: total, part_topic: concept.parts[part - 1],
       next_part: isLast ? "none: this was the last part" : `part ${part + 1}: ${concept.parts[part]}`,
       level_description: prompts.LEVELS[level], strategy: prompts.STRATEGIES[level], attempt: s.reexplains + 1,
-    });
-    const result = checked(() => parseJsonReply(raw, { intent: ["answered", "confused", "question", "unclear"], reply: "string" }));
-    const reply = checked(() => checkText(result.reply));
+    }, jsonReply({ intent: ["answered", "confused", "question", "unclear"], reply: "string" }));
+    const reply = result.reply;
     let checkQuestion = null;
     if (result.intent === "answered" && isLast) {
       checkQuestion = await askCheck(s, concept, level, 1, history.concat([{ role: "assistant", content: reply }]));
@@ -225,17 +239,16 @@ PyTutor.createEngine = function (provider, storage) {
   }
 
   async function askCheck(s, concept, level, number, history) {
-    const raw = await ask(s, "check_question", concept, history, {
+    return ask(s, "check_question", concept, history, {
       level_description: prompts.LEVELS[level], number,
       parts_list: prompts.partsList(concept), check_difficulty: prompts.CHECK_DIFFICULTY[level],
+      asked_checks: askedChecks(s),
     });
-    return checked(() => checkText(raw));
   }
 
   // ---- complete: questions are still welcome ------------------------------
   async function questionTurn(s, concept, history, text) {
-    const raw = await ask(s, "answer_question", concept, history, { level_description: prompts.LEVELS[s.level] });
-    const reply = checked(() => checkText(raw));
+    const reply = await ask(s, "answer_question", concept, history, { level_description: prompts.LEVELS[s.level] });
     add(s, "learner", text);
     add(s, "tutor", reply, "answer_question");
   }
@@ -244,9 +257,9 @@ PyTutor.createEngine = function (provider, storage) {
   async function checkTurn(s, concept, history, text) {
     const level = s.level;
     const number = s.checks_asked;
-    const raw = await ask(s, "grade_check", concept, history, { level_description: prompts.LEVELS[level] });
-    const result = checked(() => parseJsonReply(raw, { correct: "boolean", reply: "string" }));
-    const feedback = checked(() => checkText(result.reply));
+    const result = await ask(s, "grade_check", concept, history, { level_description: prompts.LEVELS[level] },
+      jsonReply({ correct: "boolean", reply: "string" }));
+    const feedback = result.reply;
     const totalCorrect = s.checks_correct + (result.correct ? 1 : 0);
     const passed = totalCorrect >= E.CHECKS_NEEDED[level];
     const finished = passed || number >= E.MAX_CHECKS;

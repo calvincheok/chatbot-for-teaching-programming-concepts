@@ -281,6 +281,72 @@ class EngineFlowTests(unittest.TestCase):
         state = self.client.get(f"/api/sessions/{self.sid}").get_json()
         self.assertEqual(state["session"]["stage"], "assess")
 
+    def calls(self):
+        conn = storage.connect(os.path.join(self.tmp.name, "t.db"))
+        try:
+            return [dict(r) for r in conn.execute("SELECT task, ok, error, model FROM llm_calls ORDER BY id")]
+        finally:
+            conn.close()
+
+    def test_rejected_reply_is_logged_as_a_failed_call(self):
+        self.start()
+        self.say("No")
+        self.say("no idea")
+        self.provider.broken_json_tasks = {"classify_level"}
+        self.say("not sure", expect=502)
+        last = self.calls()[-1]
+        self.assertEqual((last["task"], last["ok"]), ("classify_level", 0))
+        self.assertIn("Reply rejected", last["error"])
+        self.assertTrue(all(c["ok"] for c in self.calls()[:-1]))
+        self.assertIsNone(last["model"])          # the fake tutor has no model name
+
+    def test_check_question_prompt_lists_the_questions_already_asked(self):
+        seen = []
+        generate = self.provider.generate
+        self.provider.generate = lambda task, system, history: (seen.append((task, system)), generate(task, system, history))[1]
+        self.beginner()
+        self.finish_parts()
+        state = self.say("an int")                                    # wrong, so a second check question follows
+        first_check = next(m["content"] for m in state["messages"] if m["task"] == "check_question")
+        prompts_sent = [system for task, system in seen if task == "check_question"]
+        self.assertEqual(len(prompts_sent), 2)
+        self.assertIn("none yet", prompts_sent[0])
+        self.assertIn(first_check.strip(), prompts_sent[1])
+
+    def test_speed_report_groups_calls_by_learner_message(self):
+        import report_speed
+        path = os.path.join(self.tmp.name, "speed.db")
+        storage.init(path)
+        t = lambda sec: f"2026-12-01T10:00:{sec:02d}+00:00"
+        calls = [  # (task, ok, seconds taken, logged at)
+            ("grade_check", 1, 4000, 10), ("check_question", 1, 3000, 13),     # one message: 7 s
+            ("teach_turn", 1, 20000, 40),                                       # one message: 20 s
+            ("grade_check", 1, 1000, 50), ("grade_check", 1, 1000, 55),         # a retried message: left out
+        ]
+        conn = storage.connect(path)
+        try:
+            conn.execute("INSERT INTO sessions (id, learner_id, concept, stage, created_at, updated_at) VALUES ('s', 'l', 'variables', 'check', ?, ?)",
+                         (t(0), t(0)))
+            for task, ok, ms, sec in calls:
+                conn.execute("INSERT INTO llm_calls (session_id, provider, model, task, ok, duration_ms, created_at) VALUES ('s', 'gemini', 'm', ?, ?, ?, ?)",
+                             (task, ok, ms, t(sec)))
+            for sec in (13, 40, 55):
+                conn.execute("INSERT INTO messages (session_id, role, content, created_at) VALUES ('s', 'learner', 'x', ?)", (t(sec),))
+        finally:
+            conn.close()
+        conn = report_speed.open_read_only(path)
+        try:
+            calls = report_speed.load_calls(conn)
+            waits, retried = report_speed.message_waits(conn, calls)
+        finally:
+            conn.close()
+        self.assertEqual(retried, 1)
+        self.assertEqual(sorted((w["tasks"], w["seconds"]) for w in waits),
+                         [("grade_check + check_question", 7.0), ("teach_turn", 20.0)])
+        rows = {r["task"]: r for r in report_speed.per_call(calls, 15)}
+        self.assertEqual((rows["teach_turn"]["over"], rows["grade_check"]["n"]), (1, 3))
+        self.assertEqual(report_speed.per_message(waits, 15)[1]["over"], 1)
+
     def test_duplicate_request_runs_once(self):
         self.start()
         rid = uuid.uuid4().hex
@@ -303,7 +369,8 @@ class EngineFlowTests(unittest.TestCase):
 
 class PromptTests(unittest.TestCase):
     FIELDS = dict(number=1, total=3, focus="x", level_description="y", strategy="z", gaps="g", attempt=1,
-                  part=1, parts_total=3, part_topic="p", parts_list="l", next_part="n", check_difficulty="c")
+                  part=1, parts_total=3, part_topic="p", parts_list="l", next_part="n", check_difficulty="c",
+                  asked_checks="- a")
 
     def test_every_task_prompt_includes_the_tutor_rules(self):
         concept = CONCEPTS["variables"]
@@ -348,6 +415,27 @@ class PromptTests(unittest.TestCase):
             columns = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)")}
             conn.close()
             self.assertTrue({"checks_asked", "checks_correct", "part"} <= columns)
+
+    def test_old_call_log_gets_the_model_column(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "old.db")
+            conn = storage.connect(path)
+            conn.execute("CREATE TABLE llm_calls (id INTEGER PRIMARY KEY, session_id TEXT, provider TEXT NOT NULL, task TEXT NOT NULL, "
+                         "ok INTEGER NOT NULL, error TEXT, duration_ms INTEGER NOT NULL, created_at TEXT NOT NULL)")
+            conn.close()
+            storage.init(path)
+            conn = storage.connect(path)
+            columns = {r["name"] for r in conn.execute("PRAGMA table_info(llm_calls)")}
+            conn.close()
+            self.assertIn("model", columns)
+
+    def test_prompts_ask_for_honest_varied_praise(self):
+        concept = CONCEPTS["variables"]
+        rules = prompts.system_prompt("grade_check", concept, **self.FIELDS)
+        self.assertIn('never write "Spot on"', rules)
+        self.assertIn("work out the correct answer yourself", rules)
+        self.assertIn("Call it right only if it is fully right", prompts.system_prompt("teach_turn", concept, **self.FIELDS))
+        self.assertIn("do not grade, praise or correct", prompts.system_prompt("teach_part", concept, **self.FIELDS))
 
     def test_github_pages_files_are_up_to_date(self):
         import build_pages

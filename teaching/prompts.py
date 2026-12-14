@@ -40,6 +40,8 @@ Rules:
 - Keep replies focused. The current task says how long a reply should be.
 - Use Python 3 for every code example, in Markdown code blocks.
 - Never shame the learner. "I don't know" is a useful answer.
+- Praise only an answer that is fully correct. Vary how you start your replies: never open two replies
+  the same way, never repeat the same praise in a lesson, and never write "Spot on".
 - Do only the current task. Do not move on to other topics; the app decides what happens next."""
 
 # How a lesson part is written. Shared by teach_part and teach_turn.
@@ -73,6 +75,7 @@ The lesson has {parts_total} parts:
 Teach part 1 only: {part_topic}.
 Teaching strategy: {strategy}
 Things this learner did not know yet: {gaps}
+The diagnostic questions were only to find their level: do not grade, praise or correct those answers.
 """ + TEACHING_STYLE,
 
     "teach_turn": """Current task: you are teaching part {part} of {parts_total}: {part_topic}.
@@ -88,7 +91,9 @@ Reply with JSON only, in exactly this shape:
 {{"intent": "answered" or "confused" or "question" or "unclear", "reply": "<your reply to the learner>"}}
 
 What the reply contains:
-- "answered": first one or two sentences of feedback on their answer. If it was wrong or "I don't know",
+- "answered": first work out the right answer to your small question yourself and compare their answer
+  with it. Then give one or two sentences of feedback. Call it right only if it is fully right. If it is
+  partly right, say which part is right and correct the rest. If it was wrong or "I don't know",
   kindly give the right answer and why. Then, if there is a next part, teach it and end with a small
   question about it. If there is no next part, end with a two or three sentence summary of the whole
   lesson and no question (the app will then check their understanding).
@@ -105,11 +110,16 @@ Only test what was taught in this lesson:
 {parts_list}
 Difficulty for {level_description}: {check_difficulty}
 It must be answerable in one line, for example predicting the output of a few lines of code.
-Start with a short lead-in such as "Quick check:". Do not reuse a question from earlier in the
-conversation and do not give the answer.""",
+Start with a short lead-in such as "Quick check:". Do not give the answer.
+Check questions already asked in this lesson:
+{asked_checks}
+Do not ask any of these again, not even with other names or numbers: test a different point, or use
+clearly different code. Also do not reuse a question from earlier in the conversation.""",
 
     "grade_check": """Current task: you asked the learner a check question (the last tutor message).
-Judge their latest message as the answer. "I don't know" counts as not correct.
+Judge their latest message as the answer. First work out the correct answer yourself, then compare.
+Mark it correct only if it is fully right; the right meaning in plain words (such as "string" for
+<class 'str'>) counts as right. "I don't know" counts as not correct.
 Learner level: {level_description}.
 Reply with JSON only, in exactly this shape:
 {{"correct": true or false, "reply": "<your feedback to the learner>"}}

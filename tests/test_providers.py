@@ -63,9 +63,16 @@ class GeminiRequestTests(unittest.TestCase):
         self.assertEqual(to_contents([])[0]["role"], "user")
 
     def test_json_tasks_ask_for_json(self):
-        self.assertEqual(build_request("respond", "S", [])["generationConfig"]["responseMimeType"], "application/json")
-        self.assertNotIn("responseMimeType", build_request("explain", "S", [])["generationConfig"])
-        self.assertEqual(build_request("explain", "SYSTEM", [])["systemInstruction"]["parts"][0]["text"], "SYSTEM")
+        for task in ("classify_level", "teach_turn", "grade_check"):
+            self.assertEqual(build_request(task, "S", [])["generationConfig"]["responseMimeType"], "application/json", task)
+        self.assertNotIn("responseMimeType", build_request("teach_part", "S", [])["generationConfig"])
+        self.assertEqual(build_request("teach_part", "SYSTEM", [])["systemInstruction"]["parts"][0]["text"], "SYSTEM")
+
+    def test_teach_turn_keeps_the_normal_temperature(self):
+        self.assertEqual(build_request("teach_turn", "S", [])["generationConfig"]["temperature"], 0.7)
+        self.assertEqual(build_request("teach_part", "S", [])["generationConfig"]["temperature"], 0.7)
+        self.assertEqual(build_request("classify_level", "S", [])["generationConfig"]["temperature"], 0.4)
+        self.assertEqual(build_request("grade_check", "S", [])["generationConfig"]["temperature"], 0.4)
 
     def test_reply_text_is_read_and_thoughts_skipped(self):
         data = {"candidates": [{"content": {"parts": [{"text": "thinking...", "thought": True}, {"text": "Hello"}]}}]}
@@ -129,6 +136,19 @@ class FallbackTests(unittest.TestCase):
         data = json.loads(provider.generate("teach_turn", system, [{"role": "user", "content": "5"}]))
         self.assertEqual(data["intent"], "answered")
         self.assertIn(NOTE, data["reply"])
+
+    def test_call_log_gets_the_model_that_answered(self):
+        class Primary(FakeProvider):
+            name, model = "gemini", "gemini-test-model"
+        system = "You are teaching one concept: Variables and Data Types (x).\nAsk diagnostic question number 1 of 3."
+        provider = FallbackProvider(Primary(), FakeProvider())
+        provider.generate("diagnostic_question", system, [])
+        self.assertEqual(provider.model, "gemini-test-model")
+        failing = AlwaysFails()
+        failing.model = "gemini-test-model"
+        provider = FallbackProvider(failing, FakeProvider())
+        provider.generate("diagnostic_question", system, [])
+        self.assertIsNone(provider.model)          # the fake tutor answered
 
     def test_when_both_fail_the_ai_error_is_shown(self):
         provider = FallbackProvider(AlwaysFails(), AlwaysFails())

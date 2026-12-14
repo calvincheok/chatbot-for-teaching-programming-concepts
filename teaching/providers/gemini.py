@@ -25,7 +25,10 @@ API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:gener
 DEFAULT_MODEL = "gemini-flash-latest"
 
 # Tasks whose reply must be JSON (see prompts.py). Gemini can be told to return JSON only.
-JSON_TASKS = {"classify_level", "respond", "grade_check"}
+JSON_TASKS = {"classify_level", "teach_turn", "grade_check"}
+# Tasks that mainly make a decision get a lower temperature. teach_turn is JSON too, but it also
+# writes the next lesson part, so it keeps the normal, livelier temperature.
+LOW_TEMPERATURE_TASKS = {"classify_level", "grade_check"}
 
 # Gemini expects the conversation to start and end with the user. These fill the gaps.
 OPENING_TURN = "(The learner has opened the lesson.)"
@@ -54,7 +57,7 @@ def to_contents(history: list[dict]) -> list[dict]:
 
 
 def build_request(task: str, system_prompt: str, history: list[dict]) -> dict:
-    config: dict = {"temperature": 0.4 if task in JSON_TASKS else 0.7}
+    config: dict = {"temperature": 0.4 if task in LOW_TEMPERATURE_TASKS else 0.7}
     if task in JSON_TASKS:
         config["responseMimeType"] = "application/json"
     return {

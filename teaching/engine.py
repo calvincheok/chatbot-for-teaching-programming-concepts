@@ -45,7 +45,7 @@ MAX_MESSAGE_LENGTH = 1000
 CHECKS_NEEDED = {"beginner": 2, "some_experience": 1}   # correct answers to finish
 MAX_CHECKS = 4                                           # check questions before ending anyway
 
-WELCOME = ("Hi! I'm your Python tutor. Today we'll learn about **{title}**. "
+WELCOME = ("Hi! Welcome to the Chatbot for Teaching Basic Programming Concepts. Today we'll learn about **{title}**. "
            "First I'll ask you a few quick questions, so I can explain things at the right level for you. "
            "There are no wrong answers, and \"I don't know\" is fine.")
 
@@ -95,6 +95,16 @@ def check_text(text) -> str:
     return text.strip()
 
 
+def json_reply(required: dict[str, set | type]):
+    """A reply check for JSON tasks. A "reply" field shown to the learner is checked like plain text."""
+    def validate(text: str) -> dict:
+        data = parse_json_reply(text, required)
+        if "reply" in required:
+            data["reply"] = check_text(data["reply"])
+        return data
+    return validate
+
+
 class TeachingEngine:
     def __init__(self, db_path: str, provider: LLMProvider):
         self.db_path = db_path
@@ -127,32 +137,42 @@ class TeachingEngine:
         with self._guard:
             return self._locks.setdefault(session_id, threading.Lock())
 
-    def _ask(self, session_id: str | None, task: str, concept: dict, history: list[dict], **fields) -> str:
-        """One provider call: build the prompt, call, log, turn failures into EngineError."""
+    def _ask(self, session_id: str | None, task: str, concept: dict, history: list[dict], validate=check_text, **fields):
+        """One provider call: build the prompt, call, check the reply, log, turn failures into EngineError.
+
+        ``validate`` checks the reply and returns what the engine uses. A reply that
+        fails the check is logged as a failed call, with the reason in ``error``.
+        """
         system = prompts.system_prompt(task, concept, **fields)
         started = time.monotonic()
         ok, error = 1, None
         try:
-            return self.provider.generate(task, system, history)
+            text = self.provider.generate(task, system, history)
         except ProviderError as exc:
             ok, error = 0, str(exc)
             raise EngineError(f"The tutor couldn't reply ({exc}). Your message is kept, so you can send it again.", 502, True) from exc
         except Exception as exc:  # never report success when the provider breaks
             ok, error = 0, f"{type(exc).__name__}: {exc}"
             raise EngineError("The tutor couldn't reply. Your message is kept, so you can send it again.", 502, True) from exc
+        else:
+            try:
+                return validate(text)
+            except ProviderError as exc:
+                ok, error = 0, f"Reply rejected: {exc}"
+                raise EngineError(f"{exc} Please send your message again.", 502, True) from exc
         finally:
             with self._db() as conn:
                 conn.execute(
-                    "INSERT INTO llm_calls (session_id, provider, task, ok, error, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (session_id, getattr(self.provider, "last_used", self.provider.name), task, ok, error, int((time.monotonic() - started) * 1000), storage.now()),
+                    "INSERT INTO llm_calls (session_id, provider, model, task, ok, error, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (session_id, getattr(self.provider, "last_used", self.provider.name), getattr(self.provider, "model", None),
+                     task, ok, error, int((time.monotonic() - started) * 1000), storage.now()),
                 )
 
-    def _checked(self, fn):
-        """Run a validation step; a bad model reply becomes a retryable error."""
-        try:
-            return fn()
-        except ProviderError as exc:
-            raise EngineError(f"{exc} Please send your message again.", 502, True) from exc
+    def _asked_checks(self, sid: str) -> str:
+        """The check questions already asked in this lesson, for the check_question prompt."""
+        with self._db() as conn:
+            rows = conn.execute("SELECT content FROM messages WHERE session_id = ? AND task = 'check_question' ORDER BY id", (sid,)).fetchall()
+        return "\n".join(f"- {r['content'].strip()}" for r in rows) or "none yet"
 
     def _history(self, conn, session_id: str) -> list[dict]:
         rows = conn.execute(
@@ -182,9 +202,9 @@ class TeachingEngine:
             raise EngineError("That topic isn't available yet.", 404)
         session_id = uuid.uuid4().hex
         welcome = WELCOME.format(title=concept["title"])
-        first = self._checked(lambda: check_text(self._ask(
+        first = self._ask(
             None, "diagnostic_question", concept, [{"role": "assistant", "content": welcome}],
-            number=1, total=DIAGNOSTIC_QUESTIONS, focus=prompts.diagnostic_focus(concept, 1))))
+            number=1, total=DIAGNOSTIC_QUESTIONS, focus=prompts.diagnostic_focus(concept, 1))
         with self._transaction() as conn:
             ts = storage.now()
             conn.execute(
@@ -220,9 +240,9 @@ class TeachingEngine:
         sid = session["id"]
         asked = session["questions_asked"]
         if asked < DIAGNOSTIC_QUESTIONS:
-            question = self._checked(lambda: check_text(self._ask(
+            question = self._ask(
                 sid, "diagnostic_question", concept, history,
-                number=asked + 1, total=DIAGNOSTIC_QUESTIONS, focus=prompts.diagnostic_focus(concept, asked + 1))))
+                number=asked + 1, total=DIAGNOSTIC_QUESTIONS, focus=prompts.diagnostic_focus(concept, asked + 1))
             with self._transaction() as conn:
                 self._add(conn, sid, "learner", text)
                 self._add(conn, sid, "tutor", question, "diagnostic_question")
@@ -230,16 +250,15 @@ class TeachingEngine:
             return self.state(sid, learner_id)
 
         # All diagnostic questions answered: classify, then teach part 1 at that level.
-        result = self._checked(lambda: parse_json_reply(
-            self._ask(sid, "classify_level", concept, history),
-            {"level": set(prompts.LEVELS), "reason": str}))
+        result = self._ask(sid, "classify_level", concept, history,
+                           validate=json_reply({"level": set(prompts.LEVELS), "reason": str}))
         gaps = [g for g in result.get("gaps", []) if isinstance(g, str)][:5] if isinstance(result.get("gaps"), list) else []
         level = result["level"]
-        lesson = self._checked(lambda: check_text(self._ask(
+        lesson = self._ask(
             sid, "teach_part", concept, history,
             level_description=prompts.LEVELS[level], strategy=prompts.STRATEGIES[level],
             gaps=", ".join(gaps) or "nothing specific", parts_total=len(concept["parts"]),
-            parts_list=prompts.parts_list(concept), part_topic=concept["parts"][0])))
+            parts_list=prompts.parts_list(concept), part_topic=concept["parts"][0])
         with self._transaction() as conn:
             self._add(conn, sid, "learner", text)
             self._add(conn, sid, "app", f"Thanks! I'll teach this for {prompts.LEVELS[level]}, in {len(concept['parts'])} short parts.", "level_chosen")
@@ -256,15 +275,14 @@ class TeachingEngine:
         total = len(concept["parts"])
         part = min(session["part"] or total, total)       # older "discuss" sessions continue at the last part
         last = part >= total
-        result = self._checked(lambda: parse_json_reply(
-            self._ask(sid, "teach_turn", concept, history,
-                      part=part, parts_total=total, part_topic=concept["parts"][part - 1],
-                      next_part=("none: this was the last part" if last else f"part {part + 1}: {concept['parts'][part]}"),
-                      level_description=prompts.LEVELS[level], strategy=prompts.STRATEGIES[level],
-                      attempt=session["reexplains"] + 1),
-            {"intent": {"answered", "confused", "question", "unclear"}, "reply": str}))
+        result = self._ask(sid, "teach_turn", concept, history,
+                           validate=json_reply({"intent": {"answered", "confused", "question", "unclear"}, "reply": str}),
+                           part=part, parts_total=total, part_topic=concept["parts"][part - 1],
+                           next_part=("none: this was the last part" if last else f"part {part + 1}: {concept['parts'][part]}"),
+                           level_description=prompts.LEVELS[level], strategy=prompts.STRATEGIES[level],
+                           attempt=session["reexplains"] + 1)
         intent = result["intent"]
-        reply = self._checked(lambda: check_text(result["reply"]))
+        reply = result["reply"]
         check_question = None
         if intent == "answered" and last:
             check_question = self._ask_check(sid, concept, level, 1, history + [{"role": "assistant", "content": reply}])
@@ -286,16 +304,16 @@ class TeachingEngine:
         return self.state(sid, learner_id)
 
     def _ask_check(self, sid, concept, level, number, history) -> str:
-        return self._checked(lambda: check_text(self._ask(
+        return self._ask(
             sid, "check_question", concept, history,
             level_description=prompts.LEVELS[level], number=number,
-            parts_list=prompts.parts_list(concept), check_difficulty=prompts.CHECK_DIFFICULTY[level])))
+            parts_list=prompts.parts_list(concept), check_difficulty=prompts.CHECK_DIFFICULTY[level],
+            asked_checks=self._asked_checks(sid))
 
     # ---- complete: questions are still welcome --------------------------------
     def _question_turn(self, session, concept, history, text, learner_id) -> dict:
         sid = session["id"]
-        reply = self._checked(lambda: check_text(self._ask(
-            sid, "answer_question", concept, history, level_description=prompts.LEVELS[session["level"]])))
+        reply = self._ask(sid, "answer_question", concept, history, level_description=prompts.LEVELS[session["level"]])
         with self._transaction() as conn:
             self._add(conn, sid, "learner", text)
             self._add(conn, sid, "tutor", reply, "answer_question")
@@ -307,11 +325,10 @@ class TeachingEngine:
         sid = session["id"]
         level = session["level"]
         number = session["checks_asked"]
-        result = self._checked(lambda: parse_json_reply(
-            self._ask(sid, "grade_check", concept, history, level_description=prompts.LEVELS[level]),
-            {"correct": bool, "reply": str}))
+        result = self._ask(sid, "grade_check", concept, history, level_description=prompts.LEVELS[level],
+                           validate=json_reply({"correct": bool, "reply": str}))
         correct = result["correct"]
-        feedback = self._checked(lambda: check_text(result["reply"]))
+        feedback = result["reply"]
         total_correct = session["checks_correct"] + (1 if correct else 0)
         passed = total_correct >= CHECKS_NEEDED[level]
         finished = passed or number >= MAX_CHECKS

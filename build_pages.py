@@ -101,7 +101,8 @@ def index_html() -> str:
 def prompt_samples() -> str:
     fields = {"number": 2, "total": 3, "focus": "FOCUS", "level_description": prompts.LEVELS["beginner"],
               "strategy": prompts.STRATEGIES["beginner"], "gaps": "GAPS", "attempt": 1, "part": 2, "parts_total": 3,
-              "part_topic": "PART", "parts_list": "1. A\n2. B", "next_part": "NEXT", "check_difficulty": "HARD"}
+              "part_topic": "PART", "parts_list": "1. A\n2. B", "next_part": "NEXT", "check_difficulty": "HARD",
+              "asked_checks": "- ASKED"}
     samples = []
     for concept_id, concept in CONCEPTS.items():
         if concept["enabled"]:

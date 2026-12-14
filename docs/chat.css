@@ -39,7 +39,14 @@ button:disabled { opacity: 0.5; cursor: progress; }
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
   padding: 0 1.25rem; background: var(--paper); border-bottom: 1px solid var(--line);
 }
-.home { background: none; color: var(--ink); padding: 0.3rem 0; font-weight: 600; font-size: 1.1rem; border-radius: 6px; }
+.home {
+  background: none; color: var(--ink); padding: 0; margin: 0.3rem 0; font-weight: 600; font-size: 1.1rem; border-radius: 6px;
+  /* The full project name is long: on narrow screens it wraps to at most two lines inside the 56px bar
+     (no vertical padding, so no part of a third line shows below the clamp). */
+  min-width: 0; text-align: left; line-height: 1.2;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+.fake-chip { flex-shrink: 0; }
 .home:hover { background: none; color: var(--green); }
 .fake-chip {
   font-size: 0.8rem; font-weight: 500; color: #7a5a00; background: #fbf1cf;
@@ -170,6 +177,8 @@ button.secondary:hover { background: var(--green-wash); }
 
 @media (max-width: 600px) {
   body { font-size: 15px; }
+  .home { font-size: 0.92rem; }
+  .fake-chip { max-width: 38vw; }
   .start { padding-top: 2rem; }
   .start h1 { font-size: 1.6rem; }
   .chat { padding: 0 0.85rem; }
