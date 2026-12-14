@@ -75,6 +75,10 @@ Open items:
 
 ## Where other things are
 
-- The FYP1 report, slides, poster, log reports and survey data are on Calvin's
-  laptop (OneDrive), not in this repo. Report writing needs those files.
-- Claude's fuller notes, including personal details, are in `MEMORY.md` on the laptop.
+- The FYP1 report, report source, sample reports, slides, poster, log reports
+  and survey data are NOT in this repo (they hold personal details). Copies are
+  in Calvin's private Google Drive folder "FYP (files for Claude)"; use the
+  Google Drive connector. Its README explains how to rejoin the split files.
+  Save new report or log versions there too. Never copy them into this repo.
+- Claude's fuller notes are in `MEMORY.md` on the laptop; a dated snapshot is
+  in the same Drive folder.
