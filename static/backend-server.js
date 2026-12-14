@@ -1,6 +1,6 @@
 /* Connects the chat page (chat.js) to the Flask server's JSON API.
-   The GitHub Pages version uses docs/js/backend-local.js instead, which has
-   the same functions but runs the teaching engine in the browser. */
+   The GitHub Pages copy (docs/, frozen at FYP1) uses docs/js/backend-local.js
+   instead, which runs the FYP1 teaching engine in the browser. */
 "use strict";
 
 window.Backend = (function () {
@@ -25,6 +25,11 @@ window.Backend = (function () {
     basePath: "/",
     storageNote: null,
     siteNote: null,
+    // Accounts (FYP2). The GitHub Pages copy is frozen at FYP1 and has none, so chat.js checks for these.
+    me: () => call("GET", "/api/me"),
+    register: (email, password) => call("POST", "/api/register", { email, password }),
+    login: (email, password) => call("POST", "/api/login", { email, password }),
+    logout: () => call("POST", "/api/logout", {}),
     concepts: () => call("GET", "/api/concepts"),
     sessions: () => call("GET", "/api/sessions"),
     start: (concept) => call("POST", "/api/sessions", { concept, request_id: newId() }),

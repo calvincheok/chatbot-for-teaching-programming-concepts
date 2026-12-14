@@ -1,8 +1,9 @@
-/* Python Tutor chat page.
+/* Chat page for the Chatbot for Teaching Basic Programming Concepts.
    The page only shows what the teaching engine returns and passes learner
    messages on; all teaching decisions are made by the engine. It talks to
-   the engine through window.Backend: static/backend-server.js (Flask) or
-   docs/js/backend-local.js (GitHub Pages). The same file is used by both. */
+   the engine through window.Backend (static/backend-server.js). The GitHub
+   Pages copy in docs/ is frozen at FYP1 and keeps its own older copy of this
+   file, so account features here only appear when Backend offers them. */
 "use strict";
 
 const LEVEL_TEXT = { beginner: "a complete beginner", some_experience: "someone with some programming experience" };
@@ -20,7 +21,7 @@ const STATUS = {
 };
 
 const $ = (id) => document.getElementById(id);
-const ui = { session: null, busy: false, drafts: {}, concepts: [], progress: {} };
+const ui = { session: null, busy: false, drafts: {}, concepts: [], progress: {}, user: null, accountMode: "login" };
 
 function el(tag, attrs = {}, ...kids) {
   const node = document.createElement(tag);
@@ -100,6 +101,7 @@ async function showStart(mode = "push") {
   saveDraft();
   ui.session = null;
   $("chatView").hidden = true;
+  $("accountView").hidden = true;
   $("startView").hidden = false;
   $("failed").hidden = true;
   $("siteNote").hidden = !Backend.siteNote;
@@ -157,6 +159,7 @@ function render(data, mode = "replace") {
   if (switching) saveDraft();
   ui.session = s;
   $("startView").hidden = true;
+  $("accountView").hidden = true;
   $("chatView").hidden = false;
   $("siteNote").hidden = true;
   renderTutorChip(data);
@@ -330,13 +333,108 @@ $("input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
 });
 $("composer").addEventListener("submit", (e) => { e.preventDefault(); send($("input").value); });
+/* ---- accounts (FYP2): log in, create an account, log out ----
+   Logging in is optional. Without an account, lessons are kept for this
+   browser only; logging in or registering moves them into the account. */
+const ACCOUNT_TEXT = {
+  login: { title: "Log in", lead: "Log in to see your lessons on any device.", submit: "Log in",
+           switchText: "No account yet?", switchBtn: "Create one", autocomplete: "current-password" },
+  register: { title: "Create an account", lead: "An account keeps your progress, so you can continue on any device.",
+              submit: "Create account", switchText: "Already have an account?", switchBtn: "Log in", autocomplete: "new-password" },
+};
+
+function renderAccount() {
+  const available = typeof Backend.me === "function";
+  $("accountBtn").hidden = !available;
+  $("accountBtn").textContent = ui.user ? "Log out" : "Log in";
+  $("accountEmail").hidden = !ui.user;
+  $("accountEmail").textContent = ui.user || "";
+  $("accountNote").hidden = !available || !!ui.user;
+}
+
+async function refreshAccount() {
+  if (typeof Backend.me !== "function") return renderAccount();
+  try { ui.user = (await Backend.me()).email; } catch { ui.user = null; }
+  renderAccount();
+}
+
+function setAccountMode(mode) {
+  const t = ACCOUNT_TEXT[mode];
+  ui.accountMode = mode;
+  $("accountTitle").textContent = t.title;
+  $("accountLead").textContent = t.lead;
+  $("accountSubmit").textContent = t.submit;
+  $("switchText").textContent = t.switchText;
+  $("switchBtn").textContent = t.switchBtn;
+  $("password").autocomplete = t.autocomplete;
+  $("passwordHint").hidden = mode !== "register";
+  $("accountError").hidden = true;
+}
+
+function showAccount(mode = "login", nav = "push") {
+  saveDraft();
+  ui.session = null;
+  $("chatView").hidden = true;
+  $("startView").hidden = true;
+  $("failed").hidden = true;
+  $("accountView").hidden = false;
+  setAccountMode(mode);
+  const url = Backend.basePath + "?account";
+  if (nav === "push" && location.pathname + location.search !== url) history.pushState(null, "", url);
+  else if (nav === "replace") history.replaceState(null, "", url);
+  window.scrollTo(0, 0);
+  $("email").focus();
+}
+
+async function submitAccount(e) {
+  e.preventDefault();
+  const email = $("email").value.trim();
+  const password = $("password").value;
+  const button = $("accountSubmit");
+  button.disabled = true;
+  $("accountError").hidden = true;
+  try {
+    const result = await Backend[ui.accountMode](email, password);
+    ui.user = result.email;
+    $("password").value = "";
+    renderAccount();
+    showStart("replace");
+  } catch (err) {
+    $("accountError").textContent = err.message;
+    $("accountError").hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function accountButton() {
+  if (!ui.user) return showAccount("login");
+  try {
+    await Backend.logout();
+  } catch (err) {
+    return alert(err.message);
+  }
+  ui.user = null;
+  renderAccount();
+  showStart();
+}
+
+$("accountBtn").addEventListener("click", accountButton);
+$("accountNoteBtn").addEventListener("click", () => showAccount("register"));
+$("switchBtn").addEventListener("click", () => setAccountMode(ui.accountMode === "login" ? "register" : "login"));
+$("guestBtn").addEventListener("click", () => showStart());
+$("accountForm").addEventListener("submit", submitAccount);
+
 // Leaving a lesson is always safe: progress is saved, and unsent text is kept for when you come back.
 $("homeBtn").addEventListener("click", () => showStart());
 $("backBtn").addEventListener("click", () => showStart());
-window.addEventListener("popstate", () => {
-  const id = new URLSearchParams(location.search).get("session");
-  if (id) openSession(id, "none"); else showStart("none");
-});
 
-const resume = new URLSearchParams(location.search).get("session");
-if (resume) openSession(resume, "replace"); else showStart("replace");
+function route(nav) {
+  const params = new URLSearchParams(location.search);
+  if (params.has("account") && typeof Backend.me === "function") return showAccount(ui.accountMode, "none");
+  const id = params.get("session");
+  if (id) openSession(id, nav); else showStart(nav);
+}
+window.addEventListener("popstate", () => route("none"));
+
+refreshAccount().then(() => route("replace"));

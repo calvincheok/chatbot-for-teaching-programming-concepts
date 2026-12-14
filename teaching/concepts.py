@@ -1,6 +1,7 @@
 """Programming concepts the chatbot teaches (proposal Section 3.1, Table 3.1).
 
-The first three are enabled for the FYP1 prototype.
+The first three were enabled for the FYP1 prototype; Functions and Scope was
+added in FYP2 Sprint 5. The last two are planned for Sprint 6.
 
 focus  what diagnostic questions 2 and 3 ask about (question 1 is always about
        programming experience). Each has two versions: "new" for someone who
@@ -59,7 +60,23 @@ CONCEPTS = {
             "while loops: repeating while a condition is true, and avoiding infinite loops",
         ],
     },
-    "functions": {"title": "Functions and Scope", "subtopics": "parameters, return values, local vs. global scope", "enabled": False, "focus": [], "parts": []},
+    # FYP2, Sprint 5 (FR9).
+    "functions": {
+        "title": "Functions and Scope",
+        "subtopics": "parameters, return values, local vs. global scope",
+        "enabled": True,
+        "focus": [
+            {"new": "Ask them to think of a recipe they make again and again, such as a cup of tea, and what they would need to give it each time and what they get at the end.",
+             "experienced": "Show a short function with one parameter that returns a value, and ask what a call to it prints."},
+            {"new": "Ask whether a note written on the whiteboard in one classroom can be read by someone in a different classroom, and why.",
+             "experienced": "Show a variable that is assigned inside a function and printed outside it, and ask what gets printed."},
+        ],
+        "parts": [
+            "defining a function with def and calling it, and why functions save repeating the same code",
+            "parameters and return values: handing values in and getting a result back, and return versus print",
+            "scope: local variables exist only inside their function, global variables, and changing a global from inside a function",
+        ],
+    },
     "oop": {"title": "Object-Oriented Programming Basics", "subtopics": "classes, objects, attributes, methods", "enabled": False, "focus": [], "parts": []},
     "data_structures": {"title": "Introductory Data Structures", "subtopics": "lists, indexing, iteration", "enabled": False, "focus": [], "parts": []},
 }

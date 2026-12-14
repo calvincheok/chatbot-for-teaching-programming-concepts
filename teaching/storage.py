@@ -59,6 +59,17 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     created_at TEXT NOT NULL
 );
 
+-- Learner accounts (FYP2, report Section 3.5.3). Only the email is kept about the
+-- learner; the password is stored as a salted hash. learner_id is the id the
+-- account's sessions are filed under (sessions.learner_id).
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    learner_id TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+
 -- A repeated request id returns the first answer instead of running twice.
 CREATE TABLE IF NOT EXISTS requests (
     request_id TEXT PRIMARY KEY,

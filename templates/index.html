@@ -12,15 +12,45 @@
 <body>
   <header class="bar">
     <button class="home" id="homeBtn" type="button" aria-label="Chatbot for Teaching Basic Programming Concepts, back to all topics">Chatbot for Teaching Basic Programming Concepts</button>
-    <span class="fake-chip" id="fakeChip" hidden title="Prototype: replies are pre-written test content, not a real AI model.">Fake tutor</span>
+    <div class="bar-right">
+      <span class="fake-chip" id="fakeChip" hidden title="Prototype: replies are pre-written test content, not a real AI model.">Fake tutor</span>
+      <span class="account-email" id="accountEmail" hidden></span>
+      <button type="button" class="account-btn" id="accountBtn" hidden>Log in</button>
+    </div>
   </header>
 
   <!-- Topic list -->
   <main class="start" id="startView">
     <h1>What would you like to learn?</h1>
     <p class="lead">Pick a topic. I'll ask a few quick questions first, explain it at your level, then check you've got it.</p>
+    <p class="account-note" id="accountNote" hidden>
+      Your progress is saved in this browser only.
+      <button type="button" class="link inline" id="accountNoteBtn">Log in or create an account</button>
+      to keep it on any device.
+    </p>
     <ul class="topics" id="topicList"></ul>
     <p class="storage-note" id="storageNote" hidden></p>
+  </main>
+
+  <!-- Log in / create an account -->
+  <main class="start account" id="accountView" hidden>
+    <h1 id="accountTitle">Log in</h1>
+    <p class="lead" id="accountLead">Log in to see your lessons on any device.</p>
+    <form class="account-form" id="accountForm" novalidate>
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="email" maxlength="254" required>
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" minlength="8" maxlength="200" required>
+      <p class="field-hint" id="passwordHint" hidden>At least 8 characters.</p>
+      <p class="account-error" id="accountError" role="alert" hidden></p>
+      <button type="submit" id="accountSubmit">Log in</button>
+    </form>
+    <p class="account-switch">
+      <span id="switchText">No account yet?</span>
+      <button type="button" class="link inline" id="switchBtn">Create one</button>
+    </p>
+    <p class="account-privacy">Lessons you started in this browser move into your account. Only your email address is kept, and your password is stored in scrambled (hashed) form.</p>
+    <button type="button" class="link" id="guestBtn">Continue without an account</button>
   </main>
 
   <!-- Lesson -->

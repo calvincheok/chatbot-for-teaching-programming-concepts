@@ -1,23 +1,31 @@
-# Chatbot for Teaching Basic Programming Concepts: Teaching Engine Prototype (FYP1)
+# Chatbot for Teaching Basic Programming Concepts
 
 Prototype for the FYP "Chatbot for Teaching Basic Programming Concepts".
-It covers **Objective 1** of the proposal: a conversational teaching engine
-that assesses what the learner already knows through dialogue, then explains
-at a suitable level and depth. It matches the FYP1 Gantt task "Teaching
-Engine Prototype (Prompt Engineering)".
+FYP1 built **Objective 1**: a conversational teaching engine that assesses
+what the learner already knows through dialogue, then explains at a suitable
+level and depth. FYP2 builds on it, following the sprints in Table 3.12 of
+the FYP1 report.
 
-Three topics work: **Variables and Data Types**, **Operators** and
-**Control Flow**. The other three from proposal Table 3.1 are listed for a
-later phase.
+**FYP2 progress (Sprint 5, weeks 8 to 10):** optional learner accounts, so
+progress follows the learner to any device (FR13), and a fourth topic,
+**Functions and Scope** (FR9).
+
+Four topics work: **Variables and Data Types**, **Operators**,
+**Control Flow** and **Functions and Scope**. OOP Basics and Introductory
+Data Structures are listed for a later sprint.
 
 The Flask version can use a real AI model (**Google Gemini**, free tier) or
 a **fake tutor** whose replies are pre-written test content. The GitHub Pages
 version always uses the fake tutor, because an API key can't be kept secret
 in browser code.
 
-## Try it online (GitHub Pages)
+## Try it online (GitHub Pages): the FYP1 demo, frozen
 
 **Live preview:** https://calvincheok.github.io/chatbot-for-teaching-programming-concepts/
+
+The GitHub Pages copy in `docs/` is **frozen as the FYP1 demo** (decided on
+14 Dec 2026). It shows the three FYP1 topics without accounts. FYP2 features
+are built only in the Flask version, so they don't have to be written twice.
 
 GitHub Pages can only host static files, not a Python server, so the `docs/`
 folder holds a version of the prototype that runs entirely in the browser.
@@ -77,22 +85,33 @@ one case the learner sees the usual "Send again" message.
 Other ways to use it:
 - `python try_in_terminal.py operators` lets you chat with the engine in the terminal (topic: `variables`, `operators` or `control_flow`). It uses the same `.env` settings.
 - `python report_speed.py` shows how long the AI took to reply, per task and per learner message, against a 15-second target (`--target 10` changes it). It only reads the database.
-- `python -m unittest discover tests` runs the 58 tests for the Flask version. They never call Gemini, so they cost nothing.
-- `node tests/test_static_site.js` runs the 32 matching tests for the GitHub Pages version (Node 18 or newer).
+- `python -m unittest discover tests` runs the 72 tests for the Flask version (one, the GitHub Pages sync check, is skipped while `docs/` is frozen). They never call Gemini, so they cost nothing.
+- `node tests/test_static_site.js` runs the 32 tests for the frozen GitHub Pages version (Node 18 or newer).
 
 The database is saved in `data/teaching.db`. Delete that file to start fresh.
 An older database is upgraded automatically when the app starts.
 
-### After changing the Python code
+### Accounts
 
-The GitHub Pages version gets its topics, prompts, fake content and page
-from the Python project. After changing any of them, run:
+Logging in is optional. Without an account, lessons are kept for this
+browser only (a random learner id in a cookie). **Log in** at the top right
+opens the log in and create-account form:
 
-```
-python build_pages.py
-```
+- An account is an email address and a password of at least 8 characters.
+  Only the email is kept; the password is stored as a salted hash (NFR7).
+- Lessons started in this browser before logging in move into the account.
+- Logged in on another device, the learner sees the same topics and can
+  continue a lesson where they left it.
+- The login lasts 30 days. Its signing key is created in
+  `data/secret_key.txt` on first start (git-ignored), or set with
+  `FYP_SECRET_KEY` in `.env`. Deleting the file logs everyone out.
 
-One of the Python tests fails if you forget, so the two versions can't drift apart.
+### GitHub Pages copy
+
+`docs/` is frozen as the FYP1 demo, so `python build_pages.py` no longer
+writes it. `python build_pages.py --check` lists what differs from the current
+Python code, and `--force` rebuilds it anyway (it would then show FYP2 topics
+without FYP2 features such as accounts).
 
 ## What happens in a session
 
@@ -147,6 +166,7 @@ identifies.
   back to the list. Progress is saved after every message, so leaving is always
   safe, and unsent text is kept for when you come back.
 - **Browser Back button:** also works, because each lesson has its own address (`?session=...`).
+- **Log in / Log out:** the button at the top right. The form has its own address (`?account`).
 
 ## What each part does
 
@@ -160,24 +180,27 @@ identifies.
 | `teaching/providers/fallback.py` | Uses the fake tutor when Gemini fails, and marks those replies as pre-written. |
 | `teaching/providers/fake.py` | The fake tutor: simple keyword rules standing in for a real model's judgement. |
 | `teaching/providers/fake_content.py` | The fake tutor's pre-written questions, explanations, answers and check questions for each topic. |
+| `teaching/accounts.py` | Learner accounts (FYP2): register, log in, and moving a browser's guest lessons into the account. Passwords are stored as salted hashes. |
 | `teaching/storage.py` | The SQLite database. It stores every message, every teaching decision (which level was chosen and why, each re-explanation, each check answer) and every AI call, including which provider and model actually answered, how long it took, and any error (a reply rejected for being in the wrong format counts as a failed call). The call log shows how many requests real usage takes. |
-| `app.py` | The Flask web server and JSON API. It ignores requests from other websites. A double click or network retry of the same message is processed only once, so the AI is never called twice for one message. |
+| `app.py` | The Flask web server and JSON API, including log in, log out and registering. It ignores requests from other websites. A double click or network retry of the same message is processed only once, so the AI is never called twice for one message. |
 | `templates/index.html`, `static/chat.css`, `static/chat.js` | The chat page, shared by both versions. It shows the topic list with progress, the lesson progress track, the chosen level, quick-reply buttons, the conversation and the finish card. Enter sends and Shift + Enter makes a new line. If sending fails, the message stays in the box with a "Send again" button. |
 | `static/backend-server.js` | Connects the page to the Flask API. |
 | `try_in_terminal.py` | A terminal chat for trying the engine without the web page. |
 | `check_gemini.py` | Checks your Gemini key and model before running the app. |
 | `report_speed.py` | Reports AI reply times from the call log, per task and per learner message, against the 15-second target. Read-only. |
 | `.env.example` | A template for the `.env` settings file. |
-| `build_pages.py` | Builds the GitHub Pages version in `docs/` from the files above. |
+| `build_pages.py` | Built the GitHub Pages version in `docs/` from the files above. Frozen since FYP2: it writes nothing unless run with `--force`. |
 | `docs/` | The GitHub Pages version. `docs/js/engine.js`, `prompts.js` and `fake-provider.js` are the browser versions of the Python engine, prompts and fake tutor. `storage.js` saves sessions in the browser instead of SQLite, and `backend-local.js` connects the page to them. `index.html`, `chat.js`, `chat.css` and `js/content.js` are generated by `build_pages.py`. |
-| `tests/test_engine.py` | 41 functional tests for the Flask version, including one that checks `docs/` is up to date. |
+| `tests/test_engine.py` | 43 functional tests for the Flask version, including the Functions and Scope lessons and a check that `docs/` is up to date (skipped while it is frozen). |
+| `tests/test_accounts.py` | 12 tests for accounts: registering, wrong logins, privacy, lessons moving into the account, a second device, logging out. |
 | `tests/test_providers.py` | 17 tests for the Gemini provider and the backup, with the HTTP request replaced by a stub. |
 | `tests/test_static_site.js` | 32 matching tests for the GitHub Pages version. They also check that the browser builds exactly the same prompts as Python (`tests/prompt_samples.json`). |
 
 ## Real, fake and not built yet
 
 **Working, and checked by the automated tests and in a browser:**
-- the step-by-step flow and level choice, for all three topics, with the fake tutor
+- the step-by-step flow and level choice, for all four topics, with the fake tutor
+- accounts: register, log in, log out, guest lessons moving into the account, and the same progress on a second device (also checked in Edge on a desktop and a phone-sized screen)
 - adaptive diagnostic questions, the lesson in 3 parts with a small question each, and re-explaining a part when the learner is confused
 - check questions, with re-explanation after a wrong answer
 - answering questions
@@ -204,11 +227,13 @@ identifies.
 - It marks answers by pattern matching, so an answer worded in an unexpected way can be marked wrong. A real model would judge the meaning. Each topic has 4 pre-written check questions, the same for both levels.
 - If the learner asks a question during the check, the fake tutor treats it as an answer.
 
-**Not built yet:**
+**Not built yet (later FYP2 sprints):**
 - A second AI provider as a backup (Groq has been considered; it needs its own key).
-- The other three topics (Functions and Scope, OOP Basics, Introductory Data Structures).
-- Practice exercises with feedback (FYP2 in the proposal timeline).
-- Accounts. For now, each browser is identified by a cookie (Flask) or keeps its own sessions (GitHub Pages).
+- OOP Basics and Introductory Data Structures (Sprint 6).
+- Practice exercises with hint-only feedback and a code runner (Sprints 6 and 7).
+- The My Progress page, the pre- and post-quiz, ratings and the evaluation results page (Sprint 8).
+- For accounts: password reset, email confirmation and a limit on repeated wrong logins. These are not in the FYP design; they would matter before the app is put on the internet.
+- The Functions and Scope prompts have not been tried with Gemini yet.
 
 **Not evaluated yet.** The tests show the software follows its rules, not
 that learners understand better. That needs the pre/post concept quizzes

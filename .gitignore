@@ -1,3 +1,4 @@
 data/*.db*
+data/secret_key.txt
 __pycache__/
 .env

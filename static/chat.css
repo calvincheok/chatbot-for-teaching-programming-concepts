@@ -53,6 +53,29 @@ button:disabled { opacity: 0.5; cursor: progress; }
   max-width: 55vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .fake-chip.ai { color: var(--green-deep); background: var(--green-wash); }
+.bar-right { display: flex; align-items: center; gap: 0.6rem; flex-shrink: 0; min-width: 0; }
+.account-email { font-size: 0.82rem; color: var(--ink-soft); max-width: 22ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-btn {
+  flex: none; background: var(--surface); color: var(--ink); border: 1.5px solid var(--line);
+  padding: 0.3rem 0.8rem; font-size: 0.85rem;
+}
+.account-btn:hover { background: var(--surface); border-color: var(--green); color: var(--green-deep); }
+
+/* ---------- accounts (FYP2) ---------- */
+.account-note { margin: -1rem 0 1.5rem; font-size: 0.9rem; color: var(--ink-soft); }
+button.link.inline { padding: 0; font-size: inherit; color: var(--green-deep); }
+.account-form { display: flex; flex-direction: column; gap: 0.35rem; max-width: 380px; }
+.account-form label { font-weight: 500; font-size: 0.9rem; margin-top: 0.6rem; }
+.account-form input {
+  font: inherit; padding: 0.6rem 0.75rem; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink);
+}
+.account-form input:focus { outline: none; border-color: var(--green); }
+.account-form button[type="submit"] { margin-top: 1rem; align-self: flex-start; }
+.field-hint { margin: 0; font-size: 0.8rem; color: var(--ink-soft); }
+.account-error { margin: 0.6rem 0 0; padding: 0.55rem 0.8rem; border-radius: 8px; background: var(--warn-wash); color: var(--warn); font-size: 0.9rem; }
+.account-switch { margin: 1.5rem 0 0; font-size: 0.92rem; }
+.account-privacy { margin: 0.75rem 0 0.5rem; max-width: 52ch; font-size: 0.82rem; color: var(--ink-soft); }
+.account #guestBtn { padding-left: 0; }
 
 /* ---------- start view ---------- */
 .start { max-width: 680px; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
@@ -177,7 +200,8 @@ button.secondary:hover { background: var(--green-wash); }
 @media (max-width: 600px) {
   body { font-size: 15px; }
   .home { font-size: 0.92rem; }
-  .fake-chip { max-width: 38vw; }
+  .fake-chip { max-width: 30vw; }
+  .account-email { display: none; }
   .start { padding-top: 2rem; }
   .start h1 { font-size: 1.6rem; }
   .chat { padding: 0 0.85rem; }

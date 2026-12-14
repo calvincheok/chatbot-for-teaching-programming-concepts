@@ -16,9 +16,11 @@ generates every shared part from the Python project:
 The browser-only logic (docs/js/engine.js, prompts.js, fake-provider.js,
 storage.js, backend-local.js) is written by hand and mirrors the Python code.
 
-Run after changing the Python content, prompts or the page:
-    python build_pages.py           write docs/
-    python build_pages.py --check   only report whether the generated files are up to date
+FROZEN (decided with Calvin on 2026-12-14): docs/ stays as the FYP1 demo, built
+from the FYP1 code (commit 5754fd7). FYP2 features such as accounts are built in
+the Flask version only, so this script no longer writes docs/ unless asked to:
+    python build_pages.py --check   report which generated files differ from the current Python code
+    python build_pages.py --force   rebuild docs/ anyway (it would then show FYP2 topics without FYP2 features)
 """
 
 from __future__ import annotations
@@ -137,6 +139,9 @@ def stale() -> list[str]:
 
 
 def main() -> None:
+    if "--check" not in sys.argv and "--force" not in sys.argv:
+        print("docs/ is frozen as the FYP1 demo, so nothing was written. Use --force to rebuild it anyway.")
+        sys.exit(0)
     if "--check" in sys.argv:
         names = stale()
         print("Generated files are up to date." if not names else "Out of date: " + ", ".join(names) + ". Run: python build_pages.py")

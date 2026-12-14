@@ -250,6 +250,32 @@ class EngineFlowTests(unittest.TestCase):
         state = self.say("4 times")
         self.assertEqual(state["session"]["stage"], "complete")
 
+    def test_functions_topic_full_lesson_for_a_beginner(self):
+        state = self.beginner("functions")
+        self.assertEqual(state["session"]["level"], "beginner")
+        self.assertIn("recipe", self.last(state)["content"])
+        state = self.say("What is the difference between return and print?")
+        self.assertIn("hands the value back", self.last(state)["content"])
+        state = self.finish_parts(("3", "17", "no, it's local"))
+        self.assertEqual(state["session"]["stage"], "check")
+        self.say("15")
+        state = self.say("twice")
+        self.assertEqual(state["session"]["stage"], "complete")
+        self.assertEqual(self.last(state)["content"], COMPLETE_PASSED)
+
+    def test_functions_topic_for_an_experienced_learner(self):
+        self.start("functions")
+        self.say("Yes, I did a Java course")
+        self.say("8")
+        state = self.say("5, because the x inside is local")
+        self.assertEqual(state["session"]["level"], "some_experience")
+        self.assertIn("default", self.last(state)["content"])
+        state = self.say("12")                                          # wrong: power(3) + power(2, 3) is 17
+        self.assertIn("It prints `17`", self.last(state)["content"])
+        self.finish_parts(("None", "2 1"))
+        state = self.say("15")
+        self.assertEqual(state["session"]["stage"], "complete")
+
     def test_disabled_topic_refused(self):
         self.post("/api/sessions", concept="oop", expect=404)
 
@@ -437,6 +463,7 @@ class PromptTests(unittest.TestCase):
         self.assertIn("Call it right only if it is fully right", prompts.system_prompt("teach_turn", concept, **self.FIELDS))
         self.assertIn("do not grade, praise or correct", prompts.system_prompt("teach_part", concept, **self.FIELDS))
 
+    @unittest.skip("docs/ is frozen as the FYP1 demo since 2026-12-14 (see build_pages.py), so it no longer follows the Python code")
     def test_github_pages_files_are_up_to_date(self):
         import build_pages
         self.assertEqual(build_pages.stale(), [], "Run: python build_pages.py")
