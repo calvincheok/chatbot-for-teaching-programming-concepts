@@ -35,7 +35,10 @@ Objectives:
 - Without settings it uses the fake tutor (pre-written replies). Gemini needs a
   local `.env` with `LLM_PROVIDER=gemini`, `GEMINI_API_KEY` and
   `GEMINI_MODEL=gemini-flash-lite-latest`. Never commit `.env`, never print a key.
-- `python -m unittest discover -s tests`: 72 tests, 1 skipped (the docs sync check).
+- `python -m unittest discover -s tests`: 92 tests, 1 skipped (the docs sync check).
+- Code runner: `python get_pyodide.py` once (downloads Pyodide into `vendor/`, gitignored),
+  then `node tests/test_code_runner_browser.js` (8 Playwright tests). The Pyodide CDN
+  (cdn.jsdelivr.net) is blocked in the cloud environment; the npm registry works.
 - `python report_speed.py`: AI reply times from the call log against the 15 s target.
 
 ## Decisions
@@ -50,6 +53,8 @@ Objectives:
   `learner_id` column that is not in the FYP1 report's ERD.
 - The tutor's role line in `teaching/prompts.py` ("patient Python tutor") is kept on purpose.
 - Learner code must run in a sandbox in the browser, never on the server (report 3.4.1).
+  Trial result: Pyodide 314.0.8 in a module Web Worker; 3 s limit; interrupt via
+  SharedArrayBuffer, else terminate and reload the worker.
 - Performance targets (report Table 3.8): at most 15 s per reply, at least 95%
   of JSON replies valid, fallback under 5%.
 
@@ -58,8 +63,8 @@ Objectives:
 | Sprint | Weeks | Work | Status |
 |---|---|---|---|
 | 5 | 8-10 | User accounts, backend sessions, Functions and Scope topic | Done (commit f6c72b6) |
-| - | - | 1 to 2 day trial of the in-browser code runner | Next |
-| 6 | 10-12 | OOP basics and data structures topics; exercise format and test cases | |
+| - | - | 1 to 2 day trial of the in-browser code runner | Done: `/prototype/code-runner`, findings in `notes/code-runner-trial.md` |
+| 6 | 10-12 | OOP basics and data structures topics; exercise format and test cases | Next |
 | 7 | 12-14 | Practice module: sandboxed code runner, hint-only feedback | |
 | 8 | 14-16 | My Progress page, pre/post quiz, rating, evaluation results page | |
 | 9 | 16-19 | Testing (report Table 3.9, T1-T13) and the study with learners | |
@@ -72,6 +77,9 @@ Open items:
 - Before the user study: switch to a paid Gemini key or disclose that
   free-tier requests may be used by Google.
 - No second AI provider as a backup yet.
+- Code runner (needs the laptop): try `/prototype/code-runner` with Pyodide from the
+  jsDelivr CDN (no `vendor/`), and in Firefox, Safari/iPhone and Edge. Only Chromium
+  was tested. Safari can't interrupt loops (no `credentialless`), so it reloads Python instead.
 
 ## Where other things are
 

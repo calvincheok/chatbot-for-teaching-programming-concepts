@@ -85,7 +85,8 @@ one case the learner sees the usual "Send again" message.
 Other ways to use it:
 - `python try_in_terminal.py operators` lets you chat with the engine in the terminal (topic: `variables`, `operators` or `control_flow`). It uses the same `.env` settings.
 - `python report_speed.py` shows how long the AI took to reply, per task and per learner message, against a 15-second target (`--target 10` changes it). It only reads the database.
-- `python -m unittest discover tests` runs the 72 tests for the Flask version (one, the GitHub Pages sync check, is skipped while `docs/` is frozen). They never call Gemini, so they cost nothing.
+- `python -m unittest discover tests` runs the 92 tests for the Flask version (one, the GitHub Pages sync check, is skipped while `docs/` is frozen). They never call Gemini, so they cost nothing.
+- `node tests/test_code_runner_browser.js` runs 8 browser tests for the code runner trial (needs Playwright and `python get_pyodide.py` first; it skips itself otherwise).
 - `node tests/test_static_site.js` runs the 32 tests for the frozen GitHub Pages version (Node 18 or newer).
 
 The database is saved in `data/teaching.db`. Delete that file to start fresh.
@@ -194,7 +195,19 @@ identifies.
 | `tests/test_engine.py` | 43 functional tests for the Flask version, including the Functions and Scope lessons and a check that `docs/` is up to date (skipped while it is frozen). |
 | `tests/test_accounts.py` | 12 tests for accounts: registering, wrong logins, privacy, lessons moving into the account, a second device, logging out. |
 | `tests/test_providers.py` | 17 tests for the Gemini provider and the backup, with the HTTP request replaced by a stub. |
+| `static/runner/`, `templates/runner_trial.html`, `get_pyodide.py` | The code runner trial (see `notes/code-runner-trial.md`). |
+| `tests/test_code_runner.py`, `tests/test_code_runner_browser.js` | 20 unit tests and 8 browser tests for the code runner trial. |
 | `tests/test_static_site.js` | 32 matching tests for the GitHub Pages version. They also check that the browser builds exactly the same prompts as Python (`tests/prompt_samples.json`). |
+
+## Code runner trial (FYP2 prototype)
+
+A separate page, not part of the lessons yet, that runs Python in the
+learner's browser with Pyodide in a Web Worker and stops infinite loops after
+3 seconds (report Section 3.4.1). Run `python get_pyodide.py` once to
+download Pyodide into `vendor/pyodide/` (about 14 MB, not committed; without
+it the page loads Pyodide from the jsDelivr CDN), then open
+http://127.0.0.1:5050/prototype/code-runner. The findings are in
+`notes/code-runner-trial.md`.
 
 ## Real, fake and not built yet
 
@@ -230,7 +243,7 @@ identifies.
 **Not built yet (later FYP2 sprints):**
 - A second AI provider as a backup (Groq has been considered; it needs its own key).
 - OOP Basics and Introductory Data Structures (Sprint 6).
-- Practice exercises with hint-only feedback and a code runner (Sprints 6 and 7).
+- Practice exercises with hint-only feedback (Sprints 6 and 7). The code runner works as a separate trial page but isn't in the lessons yet.
 - The My Progress page, the pre- and post-quiz, ratings and the evaluation results page (Sprint 8).
 - For accounts: password reset, email confirmation and a limit on repeated wrong logins. These are not in the FYP design; they would matter before the app is put on the internet.
 - The Functions and Scope prompts have not been tried with Gemini yet.

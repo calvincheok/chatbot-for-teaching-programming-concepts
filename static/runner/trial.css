@@ -1,0 +1,29 @@
+/* Code runner trial page. Builds on chat.css (colours, buttons, header). */
+a.home { text-decoration: none; }
+.trial { max-width: 760px; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+.trial h1 { font-size: 1.8rem; font-weight: 600; line-height: 1.2; margin: 0.5rem 0; }
+.trial h2 { font-size: 1.1rem; margin: 1.5rem 0 0.5rem; }
+.trial-banner { background: #fbf1cf; color: #5e4500; padding: 0.6rem 0.9rem; border-radius: 10px; margin: 0 0 1rem; }
+.trial .lead { margin-bottom: 1rem; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 1rem; margin: 0 0 1.25rem; font-size: 0.92rem; }
+.facts dt { color: var(--ink-soft); }
+.facts dd { margin: 0; }
+.trial label { display: block; font-weight: 500; margin: 1rem 0 0.35rem; }
+.trial select, .trial textarea {
+  width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 0.55rem 0.7rem;
+}
+.trial textarea { font-family: var(--mono); font-size: 0.92rem; line-height: 1.5; resize: vertical; tab-size: 4; }
+.task { margin: 0.5rem 0 0; color: var(--ink-soft); }
+.actions { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin-top: 1rem; }
+.run-info { color: var(--ink-soft); font-size: 0.92rem; }
+.out { background: var(--code-bg); color: var(--code-ink); font-family: var(--mono); font-size: 0.9rem; padding: 0.75rem; border-radius: 10px; min-height: 2.5rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.err { background: var(--warn-wash); color: var(--warn); padding: 0.6rem 0.8rem; border-radius: 10px; }
+.tests { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.tests th, .tests td { text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.tests td { font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tests td:first-child, .tests td:last-child { font-family: var(--font); }
+.pass { color: var(--green); font-weight: 600; }
+.fail { color: var(--warn); font-weight: 600; }
+@media (max-width: 600px) {
+  .trial h1 { font-size: 1.5rem; }
+}

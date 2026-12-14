@@ -11,6 +11,10 @@ Serves the chat page at / and this JSON API:
     GET  /api/sessions/<id>                 one session's messages and state
     POST /api/sessions/<id>/messages        send a learner message {text}
 
+Code runner trial (FYP2, a separate prototype, not part of the lessons yet):
+    GET  /prototype/code-runner             runs Python in the browser with Pyodide
+    GET  /vendor/pyodide/<file>             Pyodide, if get_pyodide.py has downloaded it
+
 Every lesson POST carries a request_id. If the same request arrives twice (a
 double click or a network retry), the first result is returned instead of
 calling the AI again.
@@ -32,7 +36,7 @@ import threading
 from datetime import timedelta
 from functools import wraps
 
-from flask import Flask, g, jsonify, render_template, request, session
+from flask import Flask, abort, g, jsonify, render_template, request, send_from_directory, session
 
 from teaching import accounts, storage
 from teaching.concepts import CONCEPTS
@@ -41,6 +45,14 @@ from teaching.providers import get_provider
 
 COOKIE = "fyp_learner"
 HERE = os.path.dirname(os.path.abspath(__file__))
+PYODIDE_VERSION = "314.0.8"   # keep in step with get_pyodide.py
+PYODIDE_DIR = os.path.join(HERE, "vendor", "pyodide")
+PYODIDE_CDN = f"https://cdn.jsdelivr.net/npm/pyodide@{PYODIDE_VERSION}/"
+# Cross-origin isolation lets the code runner use SharedArrayBuffer to interrupt
+# an infinite loop without reloading Pyodide. "credentialless" still allows
+# Google Fonts and the Pyodide CDN, which don't send the stricter CORP header.
+ISOLATION_HEADERS = {"Cross-Origin-Opener-Policy": "same-origin",
+                     "Cross-Origin-Embedder-Policy": "credentialless"}
 
 
 def load_env_file(path: str = os.path.join(HERE, ".env")) -> None:
@@ -106,6 +118,8 @@ def create_app(db_path: str | None = None, provider=None) -> Flask:
 
     @app.after_request
     def remember(response):
+        if request.path.startswith(("/prototype/", "/static/runner/", "/vendor/pyodide/")):
+            response.headers.update(ISOLATION_HEADERS)
         if g.get("new_cookie"):
             response.set_cookie(COOKIE, g.new_cookie, max_age=60 * 60 * 24 * 365, httponly=True, samesite="Lax")
         return response
@@ -220,6 +234,19 @@ def create_app(db_path: str | None = None, provider=None) -> Flask:
     @api
     def send_message(session_id):
         return engine.send(session_id, g.learner, str(g.body.get("text", "")))
+
+    @app.get("/prototype/code-runner")
+    def code_runner_trial():
+        local = os.path.isfile(os.path.join(PYODIDE_DIR, "pyodide.mjs"))
+        return render_template("runner_trial.html", pyodide_url="/vendor/pyodide/" if local else PYODIDE_CDN,
+                               pyodide_source="this server (vendor/pyodide)" if local else "the jsDelivr CDN",
+                               pyodide_version=PYODIDE_VERSION)
+
+    @app.get("/vendor/pyodide/<path:name>")
+    def pyodide_file(name):
+        if not os.path.isdir(PYODIDE_DIR):
+            abort(404)
+        return send_from_directory(PYODIDE_DIR, name, max_age=60 * 60 * 24 * 7)
 
     return app
 
